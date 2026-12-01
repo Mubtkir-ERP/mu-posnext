@@ -213,15 +213,19 @@ def get_closing_shift_data(opening_shift):
 	from pos_next.pos_next.doctype.pos_closing_shift.pos_closing_shift import make_closing_shift_from_opening
 
 	try:
-		shift = require_shift_access(opening_shift, require_open=True)
-		closing_data = make_closing_shift_from_opening(
-			{
-				"name": opening_shift,
-				"pos_profile": shift.get("pos_profile"),
-				"company": shift.get("company"),
-			}
-		)
-		return closing_data.as_dict() if hasattr(closing_data, "as_dict") else closing_data
+		require_shift_access(opening_shift, require_open=True)
+		# Get the trusted opening shift document
+		opening_shift_doc = frappe.get_doc("POS Opening Shift", opening_shift)
+
+		# Convert to dict with proper datetime serialization
+		opening_shift_dict = opening_shift_doc.as_dict()
+		opening_shift_json = json.dumps(opening_shift_dict, default=str)
+
+		# Create closing shift from opening shift (returns a dict)
+		closing_data = make_closing_shift_from_opening(opening_shift_json)
+
+		# Ensure datetime values are JSON serializable
+		return json.loads(json.dumps(closing_data, default=str))
 	except Exception as e:
 		frappe.log_error(frappe.get_traceback(), "Get Closing Shift Data Error")
 		frappe.throw(_("Error getting closing shift data: {0}").format(str(e)))
