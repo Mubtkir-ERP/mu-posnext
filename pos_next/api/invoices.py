@@ -1237,6 +1237,47 @@ def _submit_invoice_response(invoice_doc, offline_id=None, already_synced=False,
     if offline_id:
         response["offline_id"] = offline_id
         response["already_synced"] = bool(already_synced)
+
+    # Pre-render receipt HTML/style in the same request when auto-print or QZ Tray is enabled
+    # so the frontend avoids a second round-trip to get_html_and_style.
+    if getattr(invoice_doc, "doctype", "") == "Sales Invoice" and not already_synced:
+        try:
+            pos_profile = getattr(invoice_doc, "pos_profile", None)
+            if pos_profile:
+                profile_doc = frappe.get_cached_doc("POS Profile", pos_profile)
+                settings = frappe.db.get_value(
+                    "POS Settings",
+                    {"pos_profile": pos_profile},
+                    ["print_receipt_on_order_complete", "mu_default_print_method", "mu_thermal_print_format"],
+                    as_dict=True,
+                ) or {}
+                auto_print = cint(
+                    settings.get("print_receipt_on_order_complete")
+                    if settings.get("print_receipt_on_order_complete") is not None
+                    else profile_doc.get("print_receipt_on_order_complete")
+                )
+                print_method = settings.get("mu_default_print_method") or profile_doc.get("mu_default_print_method")
+                if auto_print or print_method == "QZ Tray":
+                    fmt = (
+                        settings.get("mu_thermal_print_format")
+                        or profile_doc.get("mu_thermal_print_format")
+                        or profile_doc.get("print_format")
+                    )
+                    if fmt:
+                        from frappe.www.printview import get_html_and_style
+
+                        rendered = get_html_and_style(
+                            doc="Sales Invoice",
+                            name=invoice_doc.name,
+                            print_format=fmt,
+                            no_letterhead=1,
+                        )
+                        if rendered and rendered.get("html"):
+                            response["print_html"] = rendered.get("html")
+                            response["print_style"] = rendered.get("style") or ""
+        except Exception:
+            pass
+
     return response
 
 

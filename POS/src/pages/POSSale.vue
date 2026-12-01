@@ -1125,8 +1125,8 @@ let _posInitPromise = null
 </script>
 
 <script setup>
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from "vue";
 import { syncPendingOfflineCustomers, resolveOfflineCustomerId } from "@/utils/offline/customerQueue";
-import ShiftClosingDialog from "@/components/ShiftClosingDialog.vue";
 import ShiftOpeningDialog from "@/components/ShiftOpeningDialog.vue";
 import ClearCacheOverlay from "@/components/common/ClearCacheOverlay.vue";
 import SessionLockScreen from "@/components/common/SessionLockScreen.vue";
@@ -1134,27 +1134,33 @@ import LoadingSpinner from "@/components/common/LoadingSpinner.vue";
 import POSFooter from "@/components/common/POSFooter.vue";
 import ManagementSlider from "@/components/pos/ManagementSlider.vue";
 import POSHeader from "@/components/pos/POSHeader.vue";
-import BatchSerialDialog from "@/components/sale/BatchSerialDialog.vue";
-import CouponDialog from "@/components/sale/CouponDialog.vue";
-import CreateCustomerDialog from "@/components/sale/CreateCustomerDialog.vue";
-import CustomerQrScanDialog from "@/components/customer/CustomerQrScanDialog.vue";
-import CustomerOrdersDialog from "@/components/customer/CustomerOrdersDialog.vue";
 import CustomerDialog from "@/components/sale/CustomerDialog.vue";
-import DraftInvoicesDialog from "@/components/sale/DraftInvoicesDialog.vue";
 import InvoiceCart from "@/components/sale/InvoiceCart.vue";
-import InvoiceHistoryDialog from "@/components/sale/InvoiceHistoryDialog.vue";
 import ItemSelectionDialog from "@/components/sale/ItemSelectionDialog.vue";
-import ModifierSelectionDialog from "@/components/sale/ModifierSelectionDialog.vue";
 import ItemsSelector from "@/components/sale/ItemsSelector.vue";
-import OffersDialog from "@/components/sale/OffersDialog.vue";
-import OfflineInvoicesDialog from "@/components/sale/OfflineInvoicesDialog.vue";
 import PaymentDialog from "@/components/sale/PaymentDialog.vue";
-import PromotionManagement from "@/components/sale/PromotionManagement.vue";
-import ReturnInvoiceDialog from "@/components/sale/ReturnInvoiceDialog.vue";
-import WarehouseAvailabilityDialog from "@/components/sale/WarehouseAvailabilityDialog.vue";
-import POSSettings from "@/components/settings/POSSettings.vue";
-import InvoiceManagement from "@/components/invoices/InvoiceManagement.vue";
-import InvoiceDetailDialog from "@/components/invoices/InvoiceDetailDialog.vue";
+
+// Lazy-load secondary/management dialogs to keep initial POS bundle small and fast
+const ShiftClosingDialog = defineAsyncComponent(() => import("@/components/ShiftClosingDialog.vue"));
+const BatchSerialDialog = defineAsyncComponent(() => import("@/components/sale/BatchSerialDialog.vue"));
+const CouponDialog = defineAsyncComponent(() => import("@/components/sale/CouponDialog.vue"));
+const CreateCustomerDialog = defineAsyncComponent(() => import("@/components/sale/CreateCustomerDialog.vue"));
+const CustomerQrScanDialog = defineAsyncComponent(() => import("@/components/customer/CustomerQrScanDialog.vue"));
+const CustomerOrdersDialog = defineAsyncComponent(() => import("@/components/customer/CustomerOrdersDialog.vue"));
+const DraftInvoicesDialog = defineAsyncComponent(() => import("@/components/sale/DraftInvoicesDialog.vue"));
+const InvoiceHistoryDialog = defineAsyncComponent(() => import("@/components/sale/InvoiceHistoryDialog.vue"));
+const ModifierSelectionDialog = defineAsyncComponent(() => import("@/components/sale/ModifierSelectionDialog.vue"));
+const OffersDialog = defineAsyncComponent(() => import("@/components/sale/OffersDialog.vue"));
+const OfflineInvoicesDialog = defineAsyncComponent(() => import("@/components/sale/OfflineInvoicesDialog.vue"));
+const PromotionManagement = defineAsyncComponent(() => import("@/components/sale/PromotionManagement.vue"));
+const ReturnInvoiceDialog = defineAsyncComponent(() => import("@/components/sale/ReturnInvoiceDialog.vue"));
+const WarehouseAvailabilityDialog = defineAsyncComponent(() => import("@/components/sale/WarehouseAvailabilityDialog.vue"));
+const POSSettings = defineAsyncComponent(() => import("@/components/settings/POSSettings.vue"));
+const InvoiceManagement = defineAsyncComponent(() => import("@/components/invoices/InvoiceManagement.vue"));
+const InvoiceDetailDialog = defineAsyncComponent(() => import("@/components/invoices/InvoiceDetailDialog.vue"));
+const CashDisbursementDialog = defineAsyncComponent(() => import("@/components/cash/CashDisbursementDialog.vue"));
+const VoucherRedeemDialog = defineAsyncComponent(() => import("@/components/voucher/VoucherRedeemDialog.vue"));
+
 import { useRealtimeStock } from "@/composables/useRealtimeStock";
 import { useSessionLock } from "@/composables/useSessionLock";
 import { usePOSEvents } from "@/composables/usePOSEvents";
@@ -1167,12 +1173,9 @@ import { offlineWorker } from "@/utils/offline/workerClient";
 import { printInvoice, printInvoiceByName, printOfflineReceipt, printWithSilentFallback } from "@/utils/printInvoice";
 import { printKitchenTickets } from "@/utils/printKitchen";
 import { qzConnected, connect as qzConnect, disconnect as qzDisconnect } from "@/utils/qzTray";
-import CashDisbursementDialog from "@/components/cash/CashDisbursementDialog.vue";
-import VoucherRedeemDialog from "@/components/voucher/VoucherRedeemDialog.vue";
 
 import { Button, Dialog, createResource } from "frappe-ui";
 import { call } from "@/utils/apiWrapper";
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useToast } from "@/composables/useToast";
 
 import { useCustomerSearchStore } from "@/stores/customerSearch";
@@ -2773,7 +2776,12 @@ async function handlePaymentCompleted(paymentData) {
 
 				if (shiftStore.autoPrintEnabled || posSettingsStore.printReceiptOnOrderComplete || posSettingsStore.silentPrint) {
 					showSuccess(__("Invoice {0} created and sent to printer", [invoiceName]));
-					handlePrintInvoice({ name: invoiceName, pos_profile: shiftStore.profileName }).catch((error) => {
+					handlePrintInvoice({
+						name: invoiceName,
+						pos_profile: shiftStore.profileName,
+						print_html: result.print_html,
+						print_style: result.print_style,
+					}).catch((error) => {
 						log.error("Auto-print error:", error);
 						showWarning(__("Invoice {0} created but print failed", [invoiceName]));
 					});

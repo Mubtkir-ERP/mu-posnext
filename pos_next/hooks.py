@@ -226,6 +226,16 @@ doc_events = {
 			"pos_next.api.shift_whatsapp.notify_shift_close",
 			"pos_next.operations.shift_operations.on_closing_shift_submit"
 		]
+	},
+	"Item": {
+		"after_insert": "pos_next.api.items.invalidate_variants_cache",
+		"on_update": "pos_next.api.items.invalidate_variants_cache",
+		"on_trash": "pos_next.api.items.invalidate_variants_cache"
+	},
+	"Item Price": {
+		"after_insert": "pos_next.api.items.invalidate_variants_cache",
+		"on_update": "pos_next.api.items.invalidate_variants_cache",
+		"on_trash": "pos_next.api.items.invalidate_variants_cache"
 	}
 }
 

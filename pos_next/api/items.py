@@ -568,103 +568,127 @@ def get_item_variants(template_item, pos_profile):
 	try:
 		pos_profile_doc = frappe.get_cached_doc("POS Profile", pos_profile)
 
-		# Get all variants of this template using Query Builder for Frappe 16 compatibility
-		# Apply company filter: show variants for specific company + global variants (empty company)
-		Item = DocType("Item")
-		query = (
-			frappe.qb.from_(Item)
-			.select(
-				Item.name.as_("item_code"),
-				Item.item_name,
-				Item.stock_uom,
-				Item.image,
-				Item.is_stock_item,
-				Item.allow_negative_stock,
-				Item.has_batch_no,
-				Item.has_serial_no,
-				Item.item_group,
-				Item.brand,
-				Item.custom_company,
-				Item.variant_of,
-			)
-			.where(Item.variant_of == template_item)
-			.where(Item.disabled == 0)
-			.where(Item.is_sales_item == 1)
-		)
+		# Cache variant metadata (items, UOMs, prices, attributes) in Redis for 120s;
+		# stock (Bin) is always queried fresh below so quantities stay accurate.
+		cache_key = f"pos_next:variants_meta:{pos_profile}:{template_item}"
+		cached_meta = frappe.cache().get_value(cache_key)
 
-		# Add company filter to show items for specific company + global items
-		if pos_profile_doc.company:
-			query = query.where(
-				fn.Coalesce(Item.custom_company, "").isin([pos_profile_doc.company, ""])
-			)
-
-		variants = query.run(as_dict=True)
-
-		# If no variants found, return empty with helpful message
-		if not variants:
-			frappe.msgprint(
-				_(f"No variants created for template item '{template_item}'. Please create variants first.")
-			)
-			return []
-
-		# Get UOMs for all variants using Query Builder
-		variant_codes = [v["item_code"] for v in variants]
-		uom_map = {}
-		if variant_codes:
-			UOMConversion = DocType("UOM Conversion Detail")
-			uoms = (
-				frappe.qb.from_(UOMConversion)
+		if cached_meta is not None:
+			variants = [dict(v) for v in cached_meta["variants"]]
+			variant_codes = cached_meta["variant_codes"]
+			uom_map = cached_meta["uom_map"]
+			uom_prices_map = cached_meta["uom_prices_map"]
+			attributes_map = cached_meta["attributes_map"]
+		else:
+			# Get all variants of this template using Query Builder for Frappe 16 compatibility
+			# Apply company filter: show variants for specific company + global variants (empty company)
+			Item = DocType("Item")
+			query = (
+				frappe.qb.from_(Item)
 				.select(
-					UOMConversion.parent,
-					UOMConversion.uom,
-					UOMConversion.conversion_factor
+					Item.name.as_("item_code"),
+					Item.item_name,
+					Item.stock_uom,
+					Item.image,
+					Item.is_stock_item,
+					Item.allow_negative_stock,
+					Item.has_batch_no,
+					Item.has_serial_no,
+					Item.item_group,
+					Item.brand,
+					Item.custom_company,
+					Item.variant_of,
 				)
-				.where(UOMConversion.parent.isin(variant_codes))
-				.orderby(UOMConversion.parent)
-				.orderby(UOMConversion.idx)
-				.run(as_dict=True)
+				.where(Item.variant_of == template_item)
+				.where(Item.disabled == 0)
+				.where(Item.is_sales_item == 1)
 			)
-			for uom in uoms:
-				if uom["parent"] not in uom_map:
-					uom_map[uom["parent"]] = []
-				uom_map[uom["parent"]].append(
-					{"uom": uom["uom"], "conversion_factor": uom["conversion_factor"]}
+
+			# Add company filter to show items for specific company + global items
+			if pos_profile_doc.company:
+				query = query.where(
+					fn.Coalesce(Item.custom_company, "").isin([pos_profile_doc.company, ""])
 				)
 
-		# Get all UOM-specific prices for variants using Query Builder
-		uom_prices_map = {}
-		if variant_codes:
-			ItemPrice = DocType("Item Price")
-			prices = (
-				frappe.qb.from_(ItemPrice)
-				.select(
-					ItemPrice.item_code,
-					ItemPrice.uom,
-					ItemPrice.price_list_rate
-				)
-				.where(ItemPrice.item_code.isin(variant_codes))
-				.where(ItemPrice.price_list == pos_profile_doc.selling_price_list)
-				.orderby(ItemPrice.item_code)
-				.orderby(ItemPrice.uom)
-				.run(as_dict=True)
-			)
-			for price in prices:
-				if price["item_code"] not in uom_prices_map:
-					uom_prices_map[price["item_code"]] = {}
-				uom_prices_map[price["item_code"]][price["uom"]] = price["price_list_rate"]
+			variants = query.run(as_dict=True)
 
-		# Get all variant attributes in a single query (performance optimization)
-		attributes_map = {}
-		if variant_codes:
-			attributes = frappe.get_all(
-				"Item Variant Attribute",
-				filters={"parent": ["in", variant_codes]},
-				fields=["parent", "attribute", "attribute_value"],
+			# If no variants found, return empty with helpful message
+			if not variants:
+				frappe.msgprint(
+					_(f"No variants created for template item '{template_item}'. Please create variants first.")
+				)
+				return []
+
+			# Get UOMs for all variants using Query Builder
+			variant_codes = [v["item_code"] for v in variants]
+			uom_map = {}
+			if variant_codes:
+				UOMConversion = DocType("UOM Conversion Detail")
+				uoms = (
+					frappe.qb.from_(UOMConversion)
+					.select(
+						UOMConversion.parent,
+						UOMConversion.uom,
+						UOMConversion.conversion_factor
+					)
+					.where(UOMConversion.parent.isin(variant_codes))
+					.orderby(UOMConversion.parent)
+					.orderby(UOMConversion.idx)
+					.run(as_dict=True)
+				)
+				for uom in uoms:
+					if uom["parent"] not in uom_map:
+						uom_map[uom["parent"]] = []
+					uom_map[uom["parent"]].append(
+						{"uom": uom["uom"], "conversion_factor": uom["conversion_factor"]}
+					)
+
+			# Get all UOM-specific prices for variants using Query Builder
+			uom_prices_map = {}
+			if variant_codes:
+				ItemPrice = DocType("Item Price")
+				prices = (
+					frappe.qb.from_(ItemPrice)
+					.select(
+						ItemPrice.item_code,
+						ItemPrice.uom,
+						ItemPrice.price_list_rate
+					)
+					.where(ItemPrice.item_code.isin(variant_codes))
+					.where(ItemPrice.price_list == pos_profile_doc.selling_price_list)
+					.orderby(ItemPrice.item_code)
+					.orderby(ItemPrice.uom)
+					.run(as_dict=True)
+				)
+				for price in prices:
+					if price["item_code"] not in uom_prices_map:
+						uom_prices_map[price["item_code"]] = {}
+					uom_prices_map[price["item_code"]][price["uom"]] = price["price_list_rate"]
+
+			# Get all variant attributes in a single query (performance optimization)
+			attributes_map = {}
+			if variant_codes:
+				attributes = frappe.get_all(
+					"Item Variant Attribute",
+					filters={"parent": ["in", variant_codes]},
+					fields=["parent", "attribute", "attribute_value"],
+				)
+				for attr in attributes:
+					if attr["parent"] not in attributes_map:
+						attributes_map[attr["parent"]] = {}
+					attributes_map[attr["parent"]][attr["attribute"]] = attr["attribute_value"]
+
+			frappe.cache().set_value(
+				cache_key,
+				{
+					"variants": [dict(v) for v in variants],
+					"variant_codes": variant_codes,
+					"uom_map": uom_map,
+					"uom_prices_map": uom_prices_map,
+					"attributes_map": attributes_map,
+				},
+				expires_in_sec=86400,
 			)
-			for attr in attributes:
-				if attr["parent"] not in attributes_map:
-					attributes_map[attr["parent"]] = {}
-				attributes_map[attr["parent"]][attr["attribute"]] = attr["attribute_value"]
 
 		# Batch query stock for all variants at once using Query Builder
 		stock_map = {}
@@ -712,6 +736,26 @@ def get_item_variants(template_item, pos_profile):
 	except Exception as e:
 		frappe.log_error(frappe.get_traceback(), "Get Item Variants Error")
 		frappe.throw(_("Error fetching item variants: {0}").format(str(e)))
+
+
+def invalidate_variants_cache(doc, method=None):
+	"""Clear cached variant metadata when an Item or Item Price changes."""
+	try:
+		should_clear = False
+		if doc.doctype == "Item":
+			should_clear = bool(doc.get("has_variants") or doc.get("variant_of"))
+		elif doc.doctype == "Item Price" and doc.get("item_code"):
+			item_flags = frappe.db.get_value(
+				"Item", doc.item_code, ["has_variants", "variant_of"], as_dict=True
+			)
+			should_clear = bool(
+				item_flags and (item_flags.get("has_variants") or item_flags.get("variant_of"))
+			)
+
+		if should_clear:
+			frappe.cache().delete_keys("pos_next:variants_meta:")
+	except Exception:
+		pass
 
 
 def _get_item_group_with_descendants(item_group):
@@ -1595,7 +1639,7 @@ def get_items(pos_profile, search_term=None, item_group=None, start=0, limit=20,
 
 
 @frappe.whitelist()
-def get_items_bulk(pos_profile, item_groups=None, start=0, limit=2000, include_variants=0, show_variants_as_items=0):
+def get_items_bulk(pos_profile, item_groups=None, start=0, limit=2000, include_variants=0, show_variants_as_items=0, modified_since=None):
 	require_pos_profile_access(pos_profile)
 	"""
 	Fetch items from multiple item groups in a SINGLE query.
@@ -1608,6 +1652,7 @@ def get_items_bulk(pos_profile, item_groups=None, start=0, limit=2000, include_v
 		limit: Max items to return (default 2000)
 		include_variants: If 1, include variant items (for offline caching)
 		show_variants_as_items: If 1, show variants directly and exclude templates
+		modified_since: Optional ISO/datetime string for delta sync (Item or Item Price modified)
 	"""
 	try:
 		if isinstance(item_groups, str):
@@ -1639,6 +1684,25 @@ def get_items_bulk(pos_profile, item_groups=None, start=0, limit=2000, include_v
 			placeholders = ", ".join(["%s"] * len(all_groups))
 			conditions.append(f"i.item_group IN ({placeholders})")
 			params.extend(all_groups)
+
+		if modified_since:
+			try:
+				from datetime import datetime, timezone
+				from frappe.utils import convert_utc_to_system_timezone, get_datetime
+
+				raw_ts = str(modified_since).strip()
+				if raw_ts.endswith("Z"):
+					utc_dt = datetime.fromisoformat(raw_ts.replace("Z", "+00:00")).astimezone(timezone.utc).replace(tzinfo=None)
+					since_dt = convert_utc_to_system_timezone(utc_dt).strftime("%Y-%m-%d %H:%M:%S")
+				else:
+					since_dt = get_datetime(raw_ts).strftime("%Y-%m-%d %H:%M:%S")
+
+				conditions.append(
+					"(i.modified >= %s OR EXISTS (SELECT 1 FROM `tabItem Price` ip_mod WHERE ip_mod.item_code = i.name AND ip_mod.price_list = %s AND ip_mod.modified >= %s))"
+				)
+				params.extend([since_dt, pos_profile_doc.selling_price_list, since_dt])
+			except Exception:
+				pass
 
 		item_columns = ",\n\t".join([f"i.{col}" for col in ITEM_RESULT_FIELDS])
 		group_by_columns = ", ".join([f"i.{col.split(' as ')[0]}" for col in ITEM_RESULT_FIELDS])

@@ -284,22 +284,33 @@ async function initDialog() {
 	dialogDataResource.reset()
 
 	try {
-		// Await profile fetch to ensure data is loaded before proceeding
-		await profilesResource.fetch()
+		// Preload payment methods in parallel with profiles & shift check so Step 2 opens instantly
+		const dialogPreload = dialogDataResource.fetch().catch(() => null)
 
-		// A locally queued close must sync before another shift can be opened.
-		// Try immediately on dialog open; offline mode simply leaves it queued.
 		if (getPendingCloseMarker()) {
-			try {
-				await syncPendingOperations()
-			} catch (error) {
-				console.debug("Pending shift close still waiting for sync", error)
-			}
-		}
+			// A locally queued close must sync before another shift can be opened.
+			await Promise.all([
+				profilesResource.fetch(),
+				dialogPreload,
+				syncPendingOperations().catch((error) => {
+					console.debug("Pending shift close still waiting for sync", error)
+				}),
+			])
 
-		// Do not resurrect the old cached/server shift while its close is pending.
-		if (!getPendingCloseMarker()) {
-			const checkResult = await checkOpeningShift.fetch()
+			if (!getPendingCloseMarker()) {
+				const checkResult = await checkOpeningShift.fetch()
+				if (checkResult) {
+					existingShift.value = checkResult
+					step.value = 3
+				}
+			}
+		} else {
+			// Run profiles, shift check, and payment methods in parallel
+			const [, , checkResult] = await Promise.all([
+				profilesResource.fetch(),
+				dialogPreload,
+				checkOpeningShift.fetch(),
+			])
 			if (checkResult) {
 				existingShift.value = checkResult
 				step.value = 3
@@ -327,7 +338,9 @@ function selectPosProfile(profile) {
 
 async function nextStep() {
 	if (step.value === 1 && selectedProfile.value) {
-		await dialogDataResource.fetch()
+		if (!dialogDataResource.data) {
+			await dialogDataResource.fetch()
+		}
 		step.value = 2
 	}
 }

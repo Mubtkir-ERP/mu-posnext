@@ -389,16 +389,36 @@ function mapVariantsToOptions(variants) {
 	}))
 }
 
+// In-memory cache for instant variant reopening during the session
+const variantsMemoryCache = new Map()
+
 /**
- * Load variants from IndexedDB cache (for offline mode or API fallback)
+ * Get memory cache key for variants
+ */
+function getVariantCacheKey(templateCode = props.item?.item_code) {
+	return `${props.posProfile || ""}:${templateCode || ""}`
+}
+
+/**
+ * Load variants from IndexedDB cache (for offline mode or cache-first display)
+ * @returns {Promise<boolean>} True if cached variants were found
  */
 async function loadVariantsFromCache() {
 	try {
 		const cachedVariants = await getCachedVariants(props.item?.item_code)
-		options.value = cachedVariants?.length > 0 ? mapVariantsToOptions(cachedVariants) : []
+		if (cachedVariants?.length > 0) {
+			const mapped = mapVariantsToOptions(cachedVariants)
+			options.value = mapped
+			variantsMemoryCache.set(getVariantCacheKey(), mapped)
+			loading.value = false
+			return true
+		}
+		options.value = []
+		return false
 	} catch (error) {
 		console.error("Error loading variants from cache:", error)
 		options.value = []
+		return false
 	} finally {
 		loading.value = false
 	}
@@ -414,9 +434,20 @@ const variantsResource = createResource({
 		}
 	},
 	auto: false,
-	async onSuccess(data) {
+	async onSuccess(data, _params) {
 		const variants = data?.message || data || []
-		options.value = mapVariantsToOptions(variants)
+		const requestedCode = variants[0]?.variant_of || props.item?.item_code
+		const mapped = mapVariantsToOptions(variants)
+
+		// Update memory cache for this template
+		if (requestedCode) {
+			variantsMemoryCache.set(getVariantCacheKey(requestedCode), mapped)
+		}
+
+		// Only update visible options if user is still viewing the same template item
+		if (props.item?.item_code === requestedCode || !requestedCode) {
+			options.value = mapped
+		}
 		loading.value = false
 
 		// Cache variants for offline use
@@ -426,8 +457,12 @@ const variantsResource = createResource({
 	},
 	async onError(error) {
 		console.error("Error loading variants:", error)
-		// Try cache as fallback (user might have just gone offline)
-		await loadVariantsFromCache()
+		// Only fallback to cache if we don't already have options displayed
+		if (options.value.length === 0) {
+			await loadVariantsFromCache()
+		} else {
+			loading.value = false
+		}
 	},
 })
 
@@ -462,11 +497,25 @@ async function loadOptions() {
 	selectedAttributes.value = {} // Reset attribute selection
 
 	if (props.mode === "variant") {
-		loading.value = true
+		const memCached = variantsMemoryCache.get(getVariantCacheKey())
+		if (memCached?.length > 0) {
+			// Instant 0ms display from in-memory cache; refresh in background if online
+			options.value = memCached
+			loading.value = false
+			if (!offlineState.isOffline) {
+				variantsResource.reload()
+			}
+			return
+		}
 
-		if (offlineState.isOffline) {
-			await loadVariantsFromCache()
-		} else {
+		loading.value = true
+		const hasIndexedDbCache = await loadVariantsFromCache()
+
+		if (!offlineState.isOffline) {
+			// If IndexedDB had variants, loading is already false; refresh silently in background
+			if (!hasIndexedDbCache) {
+				loading.value = true
+			}
 			variantsResource.reload()
 		}
 	} else {

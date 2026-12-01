@@ -143,9 +143,11 @@ async function initializeApp() {
 	// Authentication (CSRF + User fetched in parallel for faster startup)
 	// -------------------------------------------------------------------------
 
+	const cookieUser = sessionUser()
+	const existingCsrfToken = getCSRFTokenFromCookie()
+
 	const csrfPromise = (async () => {
-		const existingToken = getCSRFTokenFromCookie()
-		if (existingToken) {
+		if (existingCsrfToken) {
 			log.debug("CSRF token found in cookie")
 			await syncCSRFTokenToWorker()
 			return true
@@ -163,7 +165,6 @@ async function initializeApp() {
 	})()
 
 	const userPromise = (async () => {
-		const cookieUser = sessionUser()
 		const persistentOfflineUser = getCachedOfflineSessionUser()
 
 		try {
@@ -204,9 +205,30 @@ async function initializeApp() {
 		}
 	})()
 
-	const [, user] = await Promise.all([csrfPromise, userPromise])
-	session.user = user
-	log.info(`User authenticated: ${session.user}`)
+	// Fast-path mount: when cookie user & CSRF token are already present, mount immediately
+	// and validate the session in the background instead of blocking first paint.
+	let user = null
+	if (cookieUser && existingCsrfToken) {
+		user = cookieUser
+		session.user = user
+		log.info(`Fast-path mount with cached session user: ${user}`)
+
+		Promise.all([csrfPromise, userPromise]).then(([, verifiedUser]) => {
+			if (!verifiedUser && navigator.onLine !== false) {
+				session.user = null
+				if (router.currentRoute.value?.name !== "Login") {
+					router.replace({ name: "Login" })
+				}
+			} else if (verifiedUser && verifiedUser !== session.user) {
+				session.user = verifiedUser
+			}
+		}).catch(() => {})
+	} else {
+		const [, resolvedUser] = await Promise.all([csrfPromise, userPromise])
+		user = resolvedUser
+		session.user = user
+		log.info(`User authenticated: ${session.user}`)
+	}
 
 	// -------------------------------------------------------------------------
 	// Bootstrap Preload (non-blocking, improves perceived performance)

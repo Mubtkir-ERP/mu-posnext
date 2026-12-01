@@ -1426,6 +1426,7 @@ async function identifyWalletPaymentMethods() {
 	walletPaymentMethods.value = new Set()
 
 	if (paymentMethods.value.length === 0) return
+	if (!settingsStore.enableLoyaltyProgram && !settingsStore.walletAccount) return
 
 	try {
 		// Single batch API call instead of N individual calls
@@ -2141,13 +2142,18 @@ watch(show, (newVal) => {
 			log.debug("[PaymentDialog] Customer credit/balance should be pre-loaded, current balance:", customerBalance.value)
 		}
 
-		// Load wallet info if customer is selected
-		if (props.customer && props.company) {
+		// Load wallet info only if wallet or loyalty is actually enabled for this POS
+		const walletOrLoyaltyEnabled =
+			settingsStore.enableLoyaltyProgram ||
+			Boolean(settingsStore.walletAccount) ||
+			walletPaymentMethods.value.size > 0
+		if (walletOrLoyaltyEnabled && props.customer && props.company) {
 			log.debug("[PaymentDialog] Loading wallet info...")
 			loadingWallet.value = true
 			walletInfoResource.fetch()
 		} else {
-			// Reset wallet info only if no customer
+			// Skip unnecessary network call when wallet/loyalty is not used
+			loadingWallet.value = false
 			walletInfo.value = {
 				wallet_enabled: false,
 				wallet_exists: false,

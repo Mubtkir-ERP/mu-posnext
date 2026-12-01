@@ -186,26 +186,37 @@ export async function printInvoiceByName(invoiceName, printFormat = null, letter
  * formats that rely on Bootstrap layout classes may render differently.
  * Paper size and margins are controlled by the QZ Tray config in qzTray.js.
  */
-export async function silentPrintInvoice(invoiceName, printFormat = null, posProfile = null, letterhead = null) {
-	let format = printFormat
-	if (!format) {
-		let resolvedProfile = posProfile
-		if (!resolvedProfile) {
-			resolvedProfile = (await call("pos_next.api.invoices.get_invoice", { invoice_name: invoiceName }))?.pos_profile
+export async function silentPrintInvoice(
+	invoiceName,
+	printFormat = null,
+	posProfile = null,
+	letterhead = null,
+	preloadedPrint = null,
+) {
+	let html = preloadedPrint?.html || null
+	let style = preloadedPrint?.style || ""
+
+	if (!html) {
+		let format = printFormat
+		if (!format) {
+			let resolvedProfile = posProfile
+			if (!resolvedProfile) {
+				resolvedProfile = (await call("pos_next.api.invoices.get_invoice", { invoice_name: invoiceName }))?.pos_profile
+			}
+			format = (await resolvePrintSettings(resolvedProfile, null, letterhead)).printFormat
 		}
-		format = (await resolvePrintSettings(resolvedProfile, null, letterhead)).printFormat
+
+		const result = await call("frappe.www.printview.get_html_and_style", {
+			doc: "Sales Invoice",
+			name: invoiceName,
+			print_format: format,
+			no_letterhead: 1,
+		})
+
+		html = result?.html || result?.message?.html
+		style = result?.style || result?.message?.style || ""
+		if (!html) throw new Error("Failed to get print HTML from server")
 	}
-
-	const result = await call("frappe.www.printview.get_html_and_style", {
-		doc: "Sales Invoice",
-		name: invoiceName,
-		print_format: format,
-		no_letterhead: 1,
-	})
-
-	const html = result?.html || result?.message?.html
-	const style = result?.style || result?.message?.style || ""
-	if (!html) throw new Error("Failed to get print HTML from server")
 
 	const fullHTML = `<!DOCTYPE html>
 <html>
@@ -228,9 +239,12 @@ export async function printWithSilentFallback(invoiceData, printFormat = null) {
 	if (!invoiceName) throw new Error("Invalid invoice data — missing name")
 	const posProfile = invoiceData?.pos_profile || invoiceData?.posProfile || null
 	const letterhead = invoiceData?.letter_head || null
+	const preloadedPrint = invoiceData?.print_html
+		? { html: invoiceData.print_html, style: invoiceData.print_style || "" }
+		: null
 
 	try {
-		await silentPrintInvoice(invoiceName, printFormat, posProfile, letterhead)
+		await silentPrintInvoice(invoiceName, printFormat, posProfile, letterhead, preloadedPrint)
 		return { method: "silent", success: true }
 	} catch (err) {
 		log.warn("Silent print failed, falling back to browser:", err?.message || err)

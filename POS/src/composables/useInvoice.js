@@ -1015,25 +1015,6 @@ export function useInvoice() {
 					}))
 				}
 
-				const draftInvoice = await updateInvoiceResource.submit({
-					data: invoiceData,
-				})
-
-				let invoiceDoc = draftInvoice
-				if (
-					draftInvoice &&
-					typeof draftInvoice === "object" &&
-					"data" in draftInvoice
-				) {
-					invoiceDoc = draftInvoice.data
-				}
-
-				if (!invoiceDoc || !invoiceDoc.name) {
-					throw new Error(
-						"Failed to create draft invoice - no invoice name returned",
-					)
-				}
-
 				const submitData = {
 					change_amount:
 						remainingAmount.value < 0 ? Math.abs(remainingAmount.value) : 0,
@@ -1046,10 +1027,11 @@ export function useInvoice() {
 				}
 
 				try {
+					// Single-request create & submit (backend submit_invoice creates the doc when no name is set)
 					const submitInvoiceDoc =
 						targetDoctype === "Sales Invoice" && currentSubmissionId.value
-							? { ...invoiceDoc, offline_id: currentSubmissionId.value }
-							: invoiceDoc
+							? { ...invoiceData, offline_id: currentSubmissionId.value }
+							: invoiceData
 
 					const result = await submitInvoiceResource.submit({
 						invoice: submitInvoiceDoc,

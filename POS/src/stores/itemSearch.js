@@ -1413,31 +1413,44 @@ export const useItemSearchStore = defineStore("itemSearch", () => {
 		const BATCH_DELAY_MS = 150
 		const MAX_BATCH_RETRIES = 5
 		const startedAt = Date.now()
+		const deltaSyncKey = `pos_items_delta_sync_${profile}`
+		let deltaModifiedSince = null
+		try {
+			const prevStats = await offlineWorker.getCacheStats(profile)
+			const savedTs = typeof localStorage !== "undefined" ? localStorage.getItem(deltaSyncKey) : null
+			if (prevStats?.cacheReady && prevStats?.items > 0 && savedTs) {
+				deltaModifiedSince = savedTs
+			}
+		} catch (_) {}
+
 		let batchCount = 0
 		let syncOffset = 0 // Always start at zero; bulk data includes hidden variants.
 		let syncExpectedItems = null
 		const uniqueItemsSeen = new Set()
 
-		log.info(`Starting verified offline sync gen=${myGeneration}`, {
+		log.info(`Starting ${deltaModifiedSince ? "delta" : "full"} offline sync gen=${myGeneration}`, {
 			profile,
 			filters: filterNames,
 			parallel: PARALLEL_REQUESTS,
+			...(deltaModifiedSince ? { modifiedSince: deltaModifiedSince } : {}),
 		})
 
 		try {
-			// Unfiltered catalogs can use an exact expected count (including hidden
-			// variants cached for barcode scans). Filtered catalogs are still verified
-			// by exhausting the combined server result set without skipping offsets.
-			try {
-				const countResponse = await call("pos_next.api.items.get_items_count", {
-					pos_profile: profile,
-					include_variants: 1,
-					show_variants_as_items: getShowVariantsFlag(),
-					...(hasFilters ? { item_groups: JSON.stringify(filterNames) } : {}),
-				})
-				syncExpectedItems = Number(countResponse?.message ?? countResponse ?? 0) || null
-			} catch (countError) {
-				log.warn("Could not get raw offline catalog count", countError.message)
+			if (!deltaModifiedSince) {
+				// Unfiltered catalogs can use an exact expected count (including hidden
+				// variants cached for barcode scans). Filtered catalogs are still verified
+				// by exhausting the combined server result set without skipping offsets.
+				try {
+					const countResponse = await call("pos_next.api.items.get_items_count", {
+						pos_profile: profile,
+						include_variants: 1,
+						show_variants_as_items: getShowVariantsFlag(),
+						...(hasFilters ? { item_groups: JSON.stringify(filterNames) } : {}),
+					})
+					syncExpectedItems = Number(countResponse?.message ?? countResponse ?? 0) || null
+				} catch (countError) {
+					log.warn("Could not get raw offline catalog count", countError.message)
+				}
 			}
 
 			await offlineWorker.setItemSyncState({
@@ -1463,6 +1476,7 @@ export const useItemSearchStore = defineStore("itemSearch", () => {
 							limit: batchSize,
 							show_variants_as_items: getShowVariantsFlag(),
 							include_variants: 1,
+							...(deltaModifiedSince ? { modified_since: deltaModifiedSince } : {}),
 						})
 						return response?.message || response || []
 					} catch (error) {
@@ -1500,14 +1514,15 @@ export const useItemSearchStore = defineStore("itemSearch", () => {
 				}
 
 				syncOffset += PARALLEL_REQUESTS * batchSize
-				// Do not use list.length < batchSize as EOF: get_items_bulk can
+				// Do not use list.length < batchSize as EOF in full sync: get_items_bulk can
 				// post-filter unavailable Product Bundles after SQL pagination, making a
 				// non-final page shorter than the requested limit. The server count gives
-				// us the authoritative SQL range. If count is unavailable, require an
-				// entirely empty round before stopping.
-				reachedEnd = syncExpectedItems != null
-					? syncOffset >= syncExpectedItems
-					: lists.every(list => list.length === 0)
+				// us the authoritative SQL range.
+				reachedEnd = deltaModifiedSince
+					? lists.every(list => list.length < batchSize)
+					: (syncExpectedItems != null
+						? syncOffset >= syncExpectedItems
+						: lists.every(list => list.length === 0))
 				const progress = syncExpectedItems
 					? Math.min(99, Math.round((uniqueItemsSeen.size / syncExpectedItems) * 100))
 					: null
@@ -1555,7 +1570,11 @@ export const useItemSearchStore = defineStore("itemSearch", () => {
 				syncProgress: 100,
 			}
 			cacheReady.value = Boolean(finalStats.cacheReady)
-			log.success(`Offline catalog sync COMPLETE - ${uniqueItemsSeen.size} records in ${batchCount} batches`)
+			if (cacheReady.value && typeof localStorage !== "undefined") {
+				// Save with 2-minute safety overlap in UTC ISO format for next delta sync
+				localStorage.setItem(deltaSyncKey, new Date(startedAt - 120000).toISOString())
+			}
+			log.success(`Offline catalog ${deltaModifiedSince ? "delta " : ""}sync COMPLETE - ${uniqueItemsSeen.size} records in ${batchCount} batches`)
 		} catch (error) {
 			if (myGeneration !== syncGeneration) return
 			log.error("Offline catalog sync failed; cache remains incomplete", error)
