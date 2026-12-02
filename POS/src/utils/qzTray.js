@@ -222,14 +222,29 @@ export async function findPrinters() {
 // Print Dispatch
 // ============================================================================
 
-// Reusable off-screen iframe for faster HTML-to-PNG rasterization across prints
+// Reusable off-screen iframe for faster HTML-to-PNG rasterization across prints.
+// If another concurrent print job is already using the pooled iframe, an isolated
+// temporary iframe is created so parallel kitchen + receipt prints never collide.
 let _printIframe = null
+let _printIframeBusy = false
 
-function getOrCreatePrintIframe(widthMm = 80) {
-	if (_printIframe && document.body.contains(_printIframe)) {
+function acquirePrintIframe(widthMm = 80) {
+	if (!_printIframeBusy) {
+		_printIframeBusy = true
+		if (!_printIframe || !document.body.contains(_printIframe)) {
+			const iframe = document.createElement("iframe")
+			iframe.style.position = "fixed"
+			iframe.style.left = "-9999px"
+			iframe.style.top = "0"
+			iframe.style.border = "0"
+			iframe.style.pointerEvents = "none"
+			iframe.style.background = "#ffffff"
+			document.body.appendChild(iframe)
+			_printIframe = iframe
+		}
 		_printIframe.style.width = `${widthMm}mm`
 		_printIframe.style.height = "10px"
-		return _printIframe
+		return { iframe: _printIframe, isPooled: true }
 	}
 
 	const iframe = document.createElement("iframe")
@@ -242,8 +257,7 @@ function getOrCreatePrintIframe(widthMm = 80) {
 	iframe.style.pointerEvents = "none"
 	iframe.style.background = "#ffffff"
 	document.body.appendChild(iframe)
-	_printIframe = iframe
-	return iframe
+	return { iframe, isPooled: false }
 }
 
 /**
@@ -252,49 +266,57 @@ function getOrCreatePrintIframe(widthMm = 80) {
  * reliably, avoiding JavaFX WebView font-shaping issues in QZ Tray.
  */
 async function renderHtmlToPngBase64(html, widthMm = 80) {
-	const iframe = getOrCreatePrintIframe(widthMm)
+	const { iframe, isPooled } = acquirePrintIframe(widthMm)
 
-	const doc = iframe.contentDocument || iframe.contentWindow?.document
-	if (!doc) throw new Error("Failed to access off-screen print iframe")
+	try {
+		const doc = iframe.contentDocument || iframe.contentWindow?.document
+		if (!doc) throw new Error("Failed to access off-screen print iframe")
 
-	doc.open()
-	doc.write(html)
-	doc.close()
+		doc.open()
+		doc.write(html)
+		doc.close()
 
-	// Wait only for any incomplete external images (inline data: URIs are ready immediately)
-	const pendingImages = Array.from(doc.images || []).filter((img) => !img.complete)
-	if (pendingImages.length) {
-		await Promise.race([
-			Promise.all(
-				pendingImages.map(
-					(img) =>
-						new Promise((resolve) => {
-							img.onload = resolve
-							img.onerror = resolve
-						})
-				)
-			),
-			new Promise((resolve) => setTimeout(resolve, 250)),
-		])
+		// Wait only for any incomplete external images (inline data: URIs are ready immediately)
+		const pendingImages = Array.from(doc.images || []).filter((img) => !img.complete)
+		if (pendingImages.length) {
+			await Promise.race([
+				Promise.all(
+					pendingImages.map(
+						(img) =>
+							new Promise((resolve) => {
+								img.onload = resolve
+								img.onerror = resolve
+							})
+					)
+				),
+				new Promise((resolve) => setTimeout(resolve, 250)),
+			])
+		}
+
+		const width = Math.ceil(doc.body.scrollWidth || iframe.clientWidth || 302)
+		const height = Math.ceil(doc.body.scrollHeight || doc.documentElement?.scrollHeight || 400)
+		iframe.style.height = `${height}px`
+
+		const dataUrl = await toPng(doc.body, {
+			backgroundColor: "#ffffff",
+			pixelRatio: 1.3,
+			width,
+			height,
+			cacheBust: false,
+			skipAutoScale: true,
+			skipFonts: true,
+		})
+
+		const commaIdx = dataUrl.indexOf(",")
+		if (commaIdx === -1) throw new Error("Invalid PNG data URL")
+		return dataUrl.slice(commaIdx + 1)
+	} finally {
+		if (isPooled) {
+			_printIframeBusy = false
+		} else {
+			iframe.remove()
+		}
 	}
-
-	const width = Math.ceil(doc.body.scrollWidth || iframe.clientWidth || 302)
-	const height = Math.ceil(doc.body.scrollHeight || doc.documentElement?.scrollHeight || 400)
-	iframe.style.height = `${height}px`
-
-	const dataUrl = await toPng(doc.body, {
-		backgroundColor: "#ffffff",
-		pixelRatio: 1.3,
-		width,
-		height,
-		cacheBust: false,
-		skipAutoScale: true,
-		skipFonts: true,
-	})
-
-	const commaIdx = dataUrl.indexOf(",")
-	if (commaIdx === -1) throw new Error("Invalid PNG data URL")
-	return dataUrl.slice(commaIdx + 1)
 }
 
 /**
