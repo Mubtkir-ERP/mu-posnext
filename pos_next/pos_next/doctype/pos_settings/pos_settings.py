@@ -197,6 +197,7 @@ def update_pos_settings(pos_profile, settings):
 		"mu_restaurant_allow_kitchen_printers",
 		"mu_restaurant_order_number_start",
 		"mu_delivery_otp_enabled",
+		"mu_enable_whatsapp_digital_receipt",
 		"direct_credit_sales_order",
 		"mu_hide_delivery_date",
 		"mu_hide_customer_debt",

@@ -59,6 +59,7 @@ POS_SETTINGS_FIELDS = [
 	"mu_restaurant_allow_kitchen_printers",
 	"mu_restaurant_order_number_start",
 	"mu_delivery_otp_enabled",
+	"mu_enable_whatsapp_digital_receipt",
 ]
 
 
@@ -195,6 +196,7 @@ DEFAULT_POS_SETTINGS = {
 	"mu_restaurant_allow_kitchen_printers": 1,
 	"mu_restaurant_order_number_start": "",
 	"mu_delivery_otp_enabled": 0,
+	"mu_enable_whatsapp_digital_receipt": 0,
 }
 
 

@@ -277,6 +277,11 @@
 												:description="__('Activate Gas distribution workflow (Customer QR scanning, vouchers & credit deliveries)')"
 											/>
 											<CheckboxField
+												v-model="settings.mu_enable_whatsapp_digital_receipt"
+												:label="__('Send Invoice via WhatsApp (Skip Print)')"
+												:description="__('Allow cashiers to send the invoice PDF via WhatsApp from the payment screen and skip paper printing')"
+											/>
+											<CheckboxField
 												v-model="settings.direct_credit_sales_order"
 												:label="__('Direct Credit for Sales Orders')"
 												:description="__('Submit Sales Orders directly on credit without opening payment dialog')"
@@ -655,6 +660,7 @@ const settings = ref({
 	mu_enable_order_status: 1,
 	allow_customer_qr_scan: 1,
 	mu_enable_gas_mode: 0,
+	mu_enable_whatsapp_digital_receipt: 0,
 	direct_credit_sales_order: 0,
 	mu_hide_delivery_date: 0,
 	mu_hide_customer_debt: 0,
@@ -851,6 +857,7 @@ async function saveSettings() {
 			mu_enable_order_status: settings.value.mu_enable_order_status ? 1 : 0,
 			allow_customer_qr_scan: settings.value.allow_customer_qr_scan ? 1 : 0,
 			mu_enable_gas_mode: settings.value.mu_enable_gas_mode ? 1 : 0,
+			mu_enable_whatsapp_digital_receipt: settings.value.mu_enable_whatsapp_digital_receipt ? 1 : 0,
 			direct_credit_sales_order: settings.value.direct_credit_sales_order ? 1 : 0,
 			mu_hide_delivery_date: settings.value.mu_hide_delivery_date ? 1 : 0,
 			mu_hide_customer_debt: settings.value.mu_hide_customer_debt ? 1 : 0,

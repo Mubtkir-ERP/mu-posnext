@@ -1258,16 +1258,23 @@ def _submit_invoice_response(invoice_doc, offline_id=None, already_synced=False,
                 )
                 print_method = settings.get("mu_default_print_method") or profile_doc.get("mu_default_print_method")
                 if auto_print or print_method == "QZ Tray":
-                    fmt = (
-                        settings.get("mu_thermal_print_format")
-                        or profile_doc.get("mu_thermal_print_format")
-                        or profile_doc.get("print_format")
-                    )
+                    if invoice_doc.doctype == "Sales Order":
+                        fmt = (
+                            profile_doc.get("mu_delivery_print_format")
+                            if frappe.db.has_column("POS Profile", "mu_delivery_print_format")
+                            else None
+                        )
+                    else:
+                        fmt = (
+                            settings.get("mu_thermal_print_format")
+                            or profile_doc.get("mu_thermal_print_format")
+                            or profile_doc.get("print_format")
+                        )
                     if fmt:
                         from frappe.www.printview import get_html_and_style
 
                         rendered = get_html_and_style(
-                            doc="Sales Invoice",
+                            doc=invoice_doc.doctype,
                             name=invoice_doc.name,
                             print_format=fmt,
                             no_letterhead=1,
@@ -1693,6 +1700,29 @@ def submit_invoice(invoice=None, data=None):
                     delivery_note_name = dn.name
                 except Exception as dn_err:
                     frappe.log_error(f"Error auto-creating Delivery Note for Sales Order {invoice_doc.name}: {dn_err}", "Gas Auto Delivery Note")
+
+            # Best-effort WhatsApp PDF delivery for Sales Order (runs in background after commit)
+            from pos_next.api.whatsapp_invoice import queue_delivery_order_whatsapp
+            queue_delivery_order_whatsapp(invoice_doc.name, pos_profile=pos_profile)
+        elif doctype == "Sales Invoice":
+            send_whatsapp_flag = cint(invoice.get("send_whatsapp") or data.get("send_whatsapp"))
+            if send_whatsapp_flag and frappe.db.has_column("POS Settings", "mu_enable_whatsapp_digital_receipt"):
+                wa_receipt_enabled = cint(
+                    frappe.db.get_value(
+                        "POS Settings",
+                        {"pos_profile": pos_profile},
+                        "mu_enable_whatsapp_digital_receipt",
+                    )
+                )
+                if wa_receipt_enabled:
+                    from pos_next.api.whatsapp_invoice import queue_invoice_whatsapp_pdf
+
+                    wa_mobile = cstr(invoice.get("whatsapp_mobile") or data.get("whatsapp_mobile") or "").strip()
+                    queue_invoice_whatsapp_pdf(
+                        invoice_doc.name,
+                        pos_profile=pos_profile,
+                        mobile_no=wa_mobile or None,
+                    )
 
         # Return complete invoice details
         return _submit_invoice_response(invoice_doc, offline_id=offline_id, delivery_note=delivery_note_name)

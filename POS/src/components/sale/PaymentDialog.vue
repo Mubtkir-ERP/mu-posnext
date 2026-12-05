@@ -65,6 +65,31 @@
 						</div>
 					</div>
 
+					<!-- WhatsApp Digital Receipt (Skip Print) for Sales Invoices -->
+					<div v-if="!isSalesOrder && settingsStore.whatsappDigitalReceiptEnabled" class="bg-emerald-50 border border-emerald-200 rounded-lg p-2 space-y-1.5">
+						<label class="flex items-center justify-between gap-2 cursor-pointer select-none">
+							<div class="flex items-center gap-2 min-w-0">
+								<svg class="w-4 h-4 text-emerald-600 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+									<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/>
+								</svg>
+								<span class="text-xs font-semibold text-emerald-800 truncate">{{ __("Send Invoice via WhatsApp (Skip Print)") }}</span>
+							</div>
+							<input
+								type="checkbox"
+								v-model="sendViaWhatsapp"
+								class="h-4 w-4 rounded border-emerald-300 text-emerald-600 focus:ring-emerald-500"
+							/>
+						</label>
+						<input
+							v-if="sendViaWhatsapp"
+							v-model="whatsappMobile"
+							type="tel"
+							dir="ltr"
+							:placeholder="__('Customer WhatsApp number (e.g. 9665xxxxxxxx)')"
+							class="w-full h-8 border border-emerald-300 rounded-lg px-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent bg-white"
+						/>
+					</div>
+
 					<!-- Sales Person Selection (Compact) -->
 					<div v-if="settingsStore.enableSalesPersons" :class="[
 						'rounded-lg p-2',
@@ -1208,6 +1233,10 @@ const deliveryDate = ref("")
 const today = new Date().toISOString().split("T")[0]
 const isSalesOrder = computed(() => props.targetDoctype === "Sales Order")
 
+// WhatsApp digital receipt (skip paper print)
+const sendViaWhatsapp = ref(false)
+const whatsappMobile = ref("")
+
 // Column refs for height matching
 const rightColumnRef = ref(null)
 const rightColumnMinHeight = ref("auto")
@@ -2117,6 +2146,9 @@ watch(show, (newVal) => {
 		applyWriteOff.value = false // Reset write-off state
 		// Set default delivery date to today for Sales Orders
 		deliveryDate.value = isSalesOrder.value ? today : ""
+		// Reset WhatsApp digital receipt toggle for each checkout
+		sendViaWhatsapp.value = false
+		whatsappMobile.value = props.customer?.mobile_no || props.customer?.phone || ""
 
 		// Debug logging
 		log.debug("[PaymentDialog] Dialog opened with props:", {
@@ -2536,6 +2568,8 @@ function addCreditAccountPayment() {
 		sales_team:
 			selectedSalesPersons.value.length > 0 ? selectedSalesPersons.value : null,
 		delivery_date: isSalesOrder.value ? (deliveryDate.value || today) : null,
+		send_whatsapp: !isSalesOrder.value && sendViaWhatsapp.value ? 1 : 0,
+		whatsapp_mobile: !isSalesOrder.value && sendViaWhatsapp.value ? whatsappMobile.value.trim() : "",
 	}
 
 	log.debug(
@@ -2586,6 +2620,8 @@ function completePayment() {
 		sales_team:
 			selectedSalesPersons.value.length > 0 ? selectedSalesPersons.value : null,
 		delivery_date: isSalesOrder.value ? deliveryDate.value : null,
+		send_whatsapp: !isSalesOrder.value && sendViaWhatsapp.value ? 1 : 0,
+		whatsapp_mobile: !isSalesOrder.value && sendViaWhatsapp.value ? whatsappMobile.value.trim() : "",
 		// Write-off data
 		write_off_amount: writeOffAmount.value,
 		is_write_off: writeOffAmount.value > 0,

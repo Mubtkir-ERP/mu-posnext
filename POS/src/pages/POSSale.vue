@@ -2767,9 +2767,13 @@ async function handlePaymentCompleted(paymentData) {
 				item_note: item.item_note || "",
 			}));
 
-			const result = await cartStore.submitInvoice(
-				paymentData?.otp_code ? { otp_code: paymentData.otp_code } : {}
-			);
+			const extraPayload = {};
+			if (paymentData?.otp_code) extraPayload.otp_code = paymentData.otp_code;
+			if (paymentData?.send_whatsapp) {
+				extraPayload.send_whatsapp = 1;
+				if (paymentData?.whatsapp_mobile) extraPayload.whatsapp_mobile = paymentData.whatsapp_mobile;
+			}
+			const result = await cartStore.submitInvoice(extraPayload);
 
 			if (result?.otp_required) {
 				pendingOtpPaymentData.value = paymentData;
@@ -2783,6 +2787,8 @@ async function handlePaymentCompleted(paymentData) {
 
 			if (result) {
 				showDeliveryOtpDialog.value = false;
+				pendingOtpPaymentData.value = null;
+				deliveryOtpCode.value = "";
 				deliveryOtpError.value = "";
 				deliveryOtpAttempts.value = 0;
 				const invoiceName = result.name || result.message?.name || __("Unknown");
@@ -2844,7 +2850,15 @@ async function handlePaymentCompleted(paymentData) {
 					result.message?.doctype ||
 					(deliveryNoteName || String(invoiceName).startsWith("SAL-ORD-") ? "Sales Order" : "Sales Invoice");
 
-				if (shiftStore.autoPrintEnabled || posSettingsStore.printReceiptOnOrderComplete || posSettingsStore.silentPrint) {
+				if (submittedDoctype === "Sales Order") {
+					// Delivery orders are sent via WhatsApp PDF; return straight to the sale screen without printing.
+					if (!deliveryNoteName) {
+						showSuccess(__("Delivery Order {0} created and sent via WhatsApp", [invoiceName]));
+					}
+				} else if (paymentData?.send_whatsapp && posSettingsStore.whatsappDigitalReceiptEnabled) {
+					// Digital WhatsApp receipt chosen: skip paper print and return straight to the sale screen.
+					showSuccess(__("Invoice {0} created and sent via WhatsApp", [invoiceName]));
+				} else if (shiftStore.autoPrintEnabled || posSettingsStore.printReceiptOnOrderComplete || posSettingsStore.silentPrint) {
 					showSuccess(__("Invoice {0} created and sent to printer", [invoiceName]));
 					handlePrintInvoice({
 						name: invoiceName,
@@ -3592,9 +3606,12 @@ async function handlePrintInvoice(invoiceData, paper = "thermal") {
 
 		// Standard browser print path (use client-side receipt when offline or offline-id)
 		if (invoiceData.name && navigator.onLine && !String(invoiceData.name).startsWith("offline_")) {
-			const cachedFormat = paper === "a4"
-				? (profilePrintOptions.value?.a4_print_format || shiftStore.currentProfile?.mu_a4_print_format || null)
-				: (profilePrintOptions.value?.print_format || shiftStore.currentProfile?.mu_thermal_print_format || shiftStore.currentProfile?.print_format || null);
+			const isDeliveryOrder = invoiceData?.doctype === "Sales Order" || String(invoiceData.name).startsWith("SAL-ORD-");
+			const cachedFormat = isDeliveryOrder
+				? (profilePrintOptions.value?.delivery_print_format || shiftStore.currentProfile?.mu_delivery_print_format || null)
+				: paper === "a4"
+					? (profilePrintOptions.value?.a4_print_format || shiftStore.currentProfile?.mu_a4_print_format || null)
+					: (profilePrintOptions.value?.print_format || shiftStore.currentProfile?.mu_thermal_print_format || shiftStore.currentProfile?.print_format || null);
 			const cachedLetterhead = profilePrintOptions.value?.letter_head || shiftStore.currentProfile?.letter_head || null;
 			await printInvoiceByName(
 				invoiceData.name,

@@ -51,6 +51,7 @@ export const usePOSSettingsStore = defineStore("posSettings", () => {
 		allow_customer_qr_scan: 1,
 		mu_hide_delivery_prices: 0,
 		mu_enable_gas_mode: 0,
+		mu_enable_whatsapp_digital_receipt: 0,
 		mu_enable_restaurant_mode: 0,
 		mu_restaurant_allow_order_type: 1,
 		mu_restaurant_allow_modifiers: 1,
@@ -273,6 +274,9 @@ export const usePOSSettingsStore = defineStore("posSettings", () => {
 	// Gas distribution mode toggle
 	const enableGasMode = computed(() =>
 		Boolean(settings.value.mu_enable_gas_mode),
+	)
+	const whatsappDigitalReceiptEnabled = computed(() =>
+		Boolean(Number(settings.value.mu_enable_whatsapp_digital_receipt)),
 	)
 	const allowCustomerQrScan = computed(() =>
 		settings.value.allow_customer_qr_scan === undefined
@@ -635,6 +639,7 @@ export const usePOSSettingsStore = defineStore("posSettings", () => {
 		enableOrderStatus,
 		allowCustomerQrScan,
 		enableGasMode,
+		whatsappDigitalReceiptEnabled,
 		enableRestaurantMode,
 		restaurantAllowOrderType,
 		restaurantAllowModifiers,

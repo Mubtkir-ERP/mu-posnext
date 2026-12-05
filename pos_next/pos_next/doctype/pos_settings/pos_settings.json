@@ -71,6 +71,7 @@
   "mu_enable_restaurant_mode",
   "section_break_special_apps_col_3",
   "mu_voucher_enabled",
+  "mu_enable_whatsapp_digital_receipt",
   "section_break_voucher_system",
   "mu_delivery_otp_enabled",
   "mu_voucher_whatsapp_enabled",
@@ -540,6 +541,13 @@
    "fieldname": "mu_voucher_enabled",
    "fieldtype": "Check",
    "label": "Enable Voucher System"
+  },
+  {
+   "default": "0",
+   "description": "Allow cashiers to send the invoice PDF via WhatsApp from the payment screen and skip paper printing.",
+   "fieldname": "mu_enable_whatsapp_digital_receipt",
+   "fieldtype": "Check",
+   "label": "Send Invoice via WhatsApp (Skip Print)"
   },
   {
    "collapsible": 1,
