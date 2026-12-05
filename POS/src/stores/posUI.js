@@ -41,6 +41,7 @@ export const usePOSUIStore = defineStore("posUI", () => {
 
 	// Success dialog state
 	const lastInvoiceName = ref("")
+	const lastInvoiceDoctype = ref("Sales Invoice")
 	const lastInvoiceTotal = ref(0)
 	const lastPaidAmount = ref(0)
 
@@ -98,8 +99,9 @@ export const usePOSUIStore = defineStore("posUI", () => {
 		showErrorDialog.value = false
 	}
 
-	function showSuccess(invoiceName, total, paidAmount = null) {
+	function showSuccess(invoiceName, total, paidAmount = null, doctype = null) {
 		lastInvoiceName.value = invoiceName
+		lastInvoiceDoctype.value = doctype || (String(invoiceName).startsWith("SAL-ORD-") ? "Sales Order" : "Sales Invoice")
 		lastInvoiceTotal.value = total
 		lastPaidAmount.value = paidAmount !== null ? paidAmount : total
 		showSuccessDialog.value = true
@@ -201,6 +203,7 @@ export const usePOSUIStore = defineStore("posUI", () => {
 		errorRetryAction,
 		errorRetryActionData,
 		lastInvoiceName,
+		lastInvoiceDoctype,
 		lastInvoiceTotal,
 		lastPaidAmount,
 		initialCustomerName,

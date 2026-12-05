@@ -52,6 +52,10 @@ doctype_js = {
     "Address": "public/js/address_branch_qr.js",
 }
 
+doctype_list_js = {
+    "Customer": "public/js/customer_list.js",
+}
+
 # Svg Icons
 # ------------------
 # include app icons in desk

@@ -698,29 +698,44 @@
 					<p class="text-xs text-slate-600">
 						{{ __("Enter the WhatsApp verification code sent to {0}", [deliveryOtpMaskedMobile || __("the customer")]) }}
 					</p>
+					<p v-if="deliveryOtpError" class="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-center text-xs font-semibold text-red-700">
+						{{ deliveryOtpError }}
+					</p>
 					<input
 						v-model="deliveryOtpCode"
 						type="text"
 						inputmode="numeric"
 						maxlength="8"
-						class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-center text-lg font-bold tracking-widest focus:border-blue-500 focus:outline-none"
+						:disabled="deliveryOtpSubmitting || deliveryOtpAttempts >= 3"
+						class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-center text-lg font-bold tracking-widest focus:border-blue-500 focus:outline-none disabled:bg-slate-100 disabled:cursor-not-allowed"
 						:placeholder="__('OTP Code')"
 						@keyup.enter="submitDeliveryOtp"
 					/>
+					<button
+						v-if="deliveryOtpAttempts >= 3"
+						type="button"
+						class="w-full rounded-xl border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-100 disabled:opacity-50 disabled:cursor-not-allowed"
+						:disabled="deliveryOtpResending || deliveryOtpSubmitting"
+						@click="resendDeliveryOtp"
+					>
+						{{ deliveryOtpResending ? __("Resending…") : __("Resend code") }}
+					</button>
 					<div class="flex justify-end gap-2">
 						<button
 							type="button"
 							class="rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700"
+							:disabled="deliveryOtpSubmitting || deliveryOtpResending"
 							@click="showDeliveryOtpDialog = false"
 						>
 							{{ __("Cancel") }}
 						</button>
 						<button
 							type="button"
-							class="rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700"
+							class="rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700 disabled:bg-slate-300 disabled:cursor-not-allowed"
+							:disabled="!deliveryOtpCode.trim() || deliveryOtpSubmitting || deliveryOtpAttempts >= 3"
 							@click="submitDeliveryOtp"
 						>
-							{{ __("Verify & Submit") }}
+							{{ deliveryOtpSubmitting ? __("Processing…") : __("Verify & Submit") }}
 						</button>
 					</div>
 				</div>
@@ -1032,7 +1047,7 @@
 						<Button variant="subtle" @click="uiStore.showSuccessDialog = false">
 							{{ __("Close") }}
 						</Button>
-						<Button v-if="profilePrintOptions.allowA4" variant="subtle" @click="handlePrintInvoice({ name: uiStore.lastInvoiceName }, 'a4')">
+						<Button v-if="profilePrintOptions.allowA4" variant="subtle" @click="handlePrintInvoice({ name: uiStore.lastInvoiceName, doctype: uiStore.lastInvoiceDoctype }, 'a4')">
 							{{ __("Print A4") }}
 						</Button>
 						<Button
@@ -1040,7 +1055,7 @@
 							theme="blue"
 							@click="
 								() => {
-									handlePrintInvoice({ name: uiStore.lastInvoiceName });
+									handlePrintInvoice({ name: uiStore.lastInvoiceName, doctype: uiStore.lastInvoiceDoctype });
 									uiStore.showSuccessDialog = false;
 								}
 							"
@@ -1496,17 +1511,62 @@ const showDeliveryOtpDialog = ref(false);
 const deliveryOtpCode = ref("");
 const deliveryOtpMaskedMobile = ref("");
 const pendingOtpPaymentData = ref(null);
+const deliveryOtpError = ref("");
+const deliveryOtpAttempts = ref(0);
+const deliveryOtpSubmitting = ref(false);
+const deliveryOtpResending = ref(false);
 
 const hideDeliveryPrices = computed(
 	() => Boolean(Number(posSettingsStore.settings?.mu_hide_delivery_prices)) && cartStore.targetDoctype === "Sales Order"
 );
 
+function isOtpExhaustedMessage(msg) {
+	const text = String(msg || "").toLowerCase();
+	return (
+		text.includes("remaining attempts: 0") ||
+		text.includes("المحاولات المتبقية: 0") ||
+		text.includes("maximum attempts") ||
+		text.includes("تجاوز") ||
+		text.includes("expired") ||
+		text.includes("انتهت صلاحية")
+	);
+}
+
 async function submitDeliveryOtp() {
-	if (!deliveryOtpCode.value.trim() || !pendingOtpPaymentData.value) return;
+	if (!deliveryOtpCode.value.trim() || !pendingOtpPaymentData.value || deliveryOtpSubmitting.value || deliveryOtpAttempts.value >= 3) return;
 	const code = deliveryOtpCode.value.trim();
 	const payload = { ...pendingOtpPaymentData.value, otp_code: code };
-	showDeliveryOtpDialog.value = false;
-	await handlePaymentCompleted(payload);
+	deliveryOtpSubmitting.value = true;
+	deliveryOtpError.value = "";
+	try {
+		await handlePaymentCompleted(payload);
+	} finally {
+		deliveryOtpSubmitting.value = false;
+	}
+}
+
+async function resendDeliveryOtp() {
+	if (deliveryOtpResending.value) return;
+	deliveryOtpResending.value = true;
+	deliveryOtpError.value = "";
+	deliveryOtpCode.value = "";
+	try {
+		const res = await cartStore.submitInvoice({});
+		if (res?.otp_required) {
+			deliveryOtpAttempts.value = 0;
+			deliveryOtpMaskedMobile.value = res.masked_mobile || deliveryOtpMaskedMobile.value;
+			showSuccess(
+				deliveryOtpMaskedMobile.value
+					? __("A verification code was sent to {0}", [deliveryOtpMaskedMobile.value])
+					: __("A new verification code was sent")
+			);
+		}
+	} catch (err) {
+		const ctx = parseError(err);
+		deliveryOtpError.value = ctx.message || __("Could not resend the code");
+	} finally {
+		deliveryOtpResending.value = false;
+	}
 }
 
 watch(
@@ -2714,12 +2774,17 @@ async function handlePaymentCompleted(paymentData) {
 			if (result?.otp_required) {
 				pendingOtpPaymentData.value = paymentData;
 				deliveryOtpCode.value = "";
+				deliveryOtpError.value = "";
+				deliveryOtpAttempts.value = 0;
 				deliveryOtpMaskedMobile.value = result.masked_mobile || "";
 				showDeliveryOtpDialog.value = true;
 				return;
 			}
 
 			if (result) {
+				showDeliveryOtpDialog.value = false;
+				deliveryOtpError.value = "";
+				deliveryOtpAttempts.value = 0;
 				const invoiceName = result.name || result.message?.name || __("Unknown");
 				const invoiceTotal = result.grand_total || result.total || 0;
 				const paidAmount = paymentData.paid_amount || invoiceTotal;
@@ -2774,10 +2839,16 @@ async function handlePaymentCompleted(paymentData) {
 				}
 
 
+				const submittedDoctype =
+					result.doctype ||
+					result.message?.doctype ||
+					(deliveryNoteName || String(invoiceName).startsWith("SAL-ORD-") ? "Sales Order" : "Sales Invoice");
+
 				if (shiftStore.autoPrintEnabled || posSettingsStore.printReceiptOnOrderComplete || posSettingsStore.silentPrint) {
 					showSuccess(__("Invoice {0} created and sent to printer", [invoiceName]));
 					handlePrintInvoice({
 						name: invoiceName,
+						doctype: submittedDoctype,
 						pos_profile: shiftStore.profileName,
 						print_html: result.print_html,
 						print_style: result.print_style,
@@ -2786,19 +2857,30 @@ async function handlePaymentCompleted(paymentData) {
 						showWarning(__("Invoice {0} created but print failed", [invoiceName]));
 					});
 				} else {
-					uiStore.showSuccess(invoiceName, invoiceTotal, paidAmount);
+					uiStore.showSuccess(invoiceName, invoiceTotal, paidAmount, submittedDoctype);
 					showSuccess(__("Invoice {0} created successfully", [invoiceName]));
 				}
 			}
 		}
 	} catch (error) {
 		log.error("Error submitting invoice:", error);
+		const errorContext = parseError(error);
+		const errMsg = errorContext.message || __("An unexpected error occurred");
+
+		if (showDeliveryOtpDialog.value) {
+			deliveryOtpError.value = errMsg;
+			deliveryOtpCode.value = "";
+			deliveryOtpAttempts.value = isOtpExhaustedMessage(errMsg)
+				? 3
+				: deliveryOtpAttempts.value + 1;
+			return;
+		}
+
 		uiStore.showPaymentDialog = false;
 
-		const errorContext = parseError(error);
 		uiStore.showError(
 			errorContext.title || __("Error"),
-			errorContext.message || __("An unexpected error occurred"),
+			errMsg,
 			errorContext.technicalDetails || null,
 			errorContext.retryable ? "payment" : null
 		);
@@ -3519,7 +3601,8 @@ async function handlePrintInvoice(invoiceData, paper = "thermal") {
 				cachedFormat,
 				cachedLetterhead,
 				paper,
-				invoiceData?.pos_profile || shiftStore.profileName
+				invoiceData?.pos_profile || shiftStore.profileName,
+				invoiceData?.doctype || null
 			);
 		} else if (invoiceData.items && Array.isArray(invoiceData.items)) {
 			await printInvoice({ ...invoiceData, pos_profile: shiftStore.profileName });

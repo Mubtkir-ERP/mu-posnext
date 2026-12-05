@@ -94,13 +94,17 @@
             {{ selectedBranch ? __('A verification code was sent to the branch WhatsApp') : __('A verification code was sent to the customer WhatsApp') }}
             <span v-if="otpMasked" class="font-bold" dir="ltr">{{ otpMasked }}</span>
           </p>
+          <p v-if="otpError" class="rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-center text-xs font-semibold text-red-700">
+            {{ otpError }}
+          </p>
           <input
             v-model="otpCode"
             type="text"
             inputmode="numeric"
             :maxlength="otpDigits"
+            :disabled="redeeming || otpFailedAttempts >= 3"
             :placeholder="__('Enter the {0}-digit code', [otpDigits])"
-            class="w-full text-center text-2xl font-bold tracking-[0.4em] py-3 rounded-lg border border-blue-300 focus:outline-none focus:ring-2 focus:ring-blue-400"
+            class="w-full text-center text-2xl font-bold tracking-[0.4em] py-3 rounded-lg border border-blue-300 focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:bg-gray-100 disabled:cursor-not-allowed"
             @keyup.enter="doRedeem"
           />
           <p class="text-center text-xs" :class="otpSeconds > 0 ? 'text-blue-600' : 'text-red-600'">
@@ -108,7 +112,8 @@
             <span v-else>{{ __('Code expired — request a new one.') }}</span>
           </p>
           <button
-            class="w-full text-sm font-semibold text-blue-600 hover:text-blue-800 disabled:opacity-50 disabled:cursor-not-allowed"
+            v-if="otpFailedAttempts >= 3 || otpSeconds <= 0"
+            class="w-full py-2 rounded-lg border border-blue-300 bg-white text-sm font-semibold text-blue-700 hover:bg-blue-100 disabled:opacity-50 disabled:cursor-not-allowed"
             :disabled="resending || redeeming"
             @click="resendOtp"
           >
@@ -119,8 +124,8 @@
         <div class="flex gap-2">
           <button
             class="flex-1 py-3 rounded-lg text-white font-semibold transition-colors"
-            :class="(otpRequired ? (otpCode && !redeeming) : canRedeem) ? 'bg-blue-600 hover:bg-blue-700' : 'bg-gray-300 cursor-not-allowed'"
-            :disabled="otpRequired ? (!otpCode || redeeming) : !canRedeem"
+            :class="(otpRequired ? (otpCode && !redeeming && otpFailedAttempts < 3) : canRedeem) ? 'bg-blue-600 hover:bg-blue-700' : 'bg-gray-300 cursor-not-allowed'"
+            :disabled="otpRequired ? (!otpCode || redeeming || otpFailedAttempts >= 3) : !canRedeem"
             @click="doRedeem"
           >
             {{ redeeming ? __('Processing…') : (otpRequired ? __('Confirm code & redeem') : (hasBranchVouchers && !selectedBranch ? __('Select branch to redeem') : __('Confirm redeem {0} voucher(s)', [qty]))) }}
@@ -168,6 +173,8 @@ const otpCode = ref("")
 const otpMasked = ref("")
 const otpDigits = ref(5)
 const resending = ref(false)
+const otpFailedAttempts = ref(0)
+const otpError = ref("")
 
 // Countdown for the 2-minute OTP validity window.
 const otpSeconds = ref(0)
@@ -311,10 +318,13 @@ async function doRedeem() {
   // In OTP mode the confirm button submits the code; otherwise it needs a
   // valid quantity selection.
   if (!otpRequired.value && !canRedeem.value) return
-  if (otpRequired.value && !otpCode.value) {
-    showError(__("Enter the verification code sent via WhatsApp"))
+  if (otpRequired.value && (!otpCode.value || otpFailedAttempts.value >= 3)) {
+    if (otpFailedAttempts.value < 3) {
+      otpError.value = __("Enter the verification code sent via WhatsApp")
+    }
     return
   }
+  otpError.value = ""
   redeeming.value = true
   try {
     const args = {
@@ -331,6 +341,8 @@ async function doRedeem() {
     // First call returned a request to verify an OTP instead of redeeming.
     if (data.otp_required) {
       otpRequired.value = true
+      otpFailedAttempts.value = 0
+      otpError.value = ""
       otpMasked.value = data.masked_mobile || ""
       if (data.digits) otpDigits.value = Number(data.digits)
       startOtpCountdown()
@@ -352,7 +364,22 @@ async function doRedeem() {
     // default customer.
     close()
   } catch (e) {
-    showError(serverError(e, __("Could not redeem the voucher")))
+    const msg = serverError(e, __("Could not redeem the voucher"))
+    if (otpRequired.value) {
+      otpError.value = msg
+      otpCode.value = ""
+      const lower = String(msg || "").toLowerCase()
+      const exhausted =
+        lower.includes("remaining attempts: 0") ||
+        lower.includes("المحاولات المتبقية: 0") ||
+        lower.includes("maximum attempts") ||
+        lower.includes("تجاوز") ||
+        lower.includes("expired") ||
+        lower.includes("انتهت صلاحية")
+      otpFailedAttempts.value = exhausted ? 3 : otpFailedAttempts.value + 1
+    } else {
+      showError(msg)
+    }
   } finally {
     redeeming.value = false
   }
@@ -362,6 +389,7 @@ async function resendOtp() {
   // Re-request a fresh code: call redeem with no otp_code so the server
   // regenerates and resends (attempts reset).
   otpCode.value = ""
+  otpError.value = ""
   resending.value = true
   try {
     const res = await call("pos_next.api.voucher.redeem_voucher", {
@@ -373,6 +401,7 @@ async function resendOtp() {
     })
     const data = (res && (res.message ?? res)) || {}
     if (data.otp_required) {
+      otpFailedAttempts.value = 0
       otpMasked.value = data.masked_mobile || otpMasked.value
       if (data.digits) otpDigits.value = Number(data.digits)
       startOtpCountdown()
@@ -394,6 +423,8 @@ function resetOtp() {
   otpCode.value = ""
   otpMasked.value = ""
   otpDigits.value = 5
+  otpFailedAttempts.value = 0
+  otpError.value = ""
   stopOtpCountdown()
   otpSeconds.value = 0
 }

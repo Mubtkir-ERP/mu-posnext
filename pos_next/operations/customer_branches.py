@@ -15,7 +15,38 @@ import io
 import base64
 
 
-def generate_branch_qr_data_url(qr_text):
+VOUCHER_QR_COLOR = "#1e3a8a"
+CREDIT_QR_COLOR = "#000000"
+
+
+def _has_voucher_activity(customer, address_name=None):
+    """Return True if the customer (or branch) has voucher balance or voucher transactions."""
+    if not customer:
+        return False
+
+    from pos_next.api.voucher import get_balance_value
+
+    if cint(get_balance_value(customer, branch=address_name)) > 0:
+        return True
+
+    if frappe.db.exists("DocType", "Prepaid Voucher Transaction"):
+        if address_name and frappe.db.has_column("Prepaid Voucher Transaction", "branch"):
+            if frappe.db.exists("Prepaid Voucher Transaction", {"customer": customer, "branch": address_name}):
+                return True
+            if frappe.db.exists("Prepaid Voucher Transaction", {"customer": customer, "branch": ("in", ["", None])}):
+                return True
+        elif frappe.db.exists("Prepaid Voucher Transaction", {"customer": customer}):
+            return True
+
+    return False
+
+
+def _get_qr_color(customer, address_name=None):
+    """Dark blue (#1e3a8a) for prepaid voucher customers/branches; black (#000000) for credit/regular."""
+    return VOUCHER_QR_COLOR if _has_voucher_activity(customer, address_name) else CREDIT_QR_COLOR
+
+
+def generate_branch_qr_data_url(qr_text, module_color=CREDIT_QR_COLOR):
     """Generates vector SVG or PNG base64 data URL for QR code with zero external dependencies."""
     if not qr_text:
         return ""
@@ -25,7 +56,7 @@ def generate_branch_qr_data_url(qr_text):
         from pos_next.operations import pyqrcode
         qr = pyqrcode.create(qr_text, error='M', encoding='utf-8')
         buf = io.BytesIO()
-        qr.svg(buf, scale=5)
+        qr.svg(buf, scale=5, module_color=module_color)
         svg_b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
         return f"data:image/svg+xml;base64,{svg_b64}"
     except Exception as e:
@@ -36,7 +67,7 @@ def generate_branch_qr_data_url(qr_text):
         import pyqrcode
         qr = pyqrcode.create(qr_text, error='M', encoding='utf-8')
         buf = io.BytesIO()
-        qr.svg(buf, scale=5)
+        qr.svg(buf, scale=5, module_color=module_color)
         svg_b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
         return f"data:image/svg+xml;base64,{svg_b64}"
     except Exception:
@@ -53,7 +84,7 @@ def generate_branch_qr_data_url(qr_text):
         )
         qr.add_data(qr_text)
         qr.make(fit=True)
-        img = qr.make_image(fill_color="black", back_color="white")
+        img = qr.make_image(fill_color=module_color, back_color="white")
         buf = io.BytesIO()
         img.save(buf, format="PNG")
         b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
@@ -93,7 +124,8 @@ def get_customer_branches(customer):
     for a in addresses:
         branch_label = a.address_title or a.address_line1 or a.name
         qr_text = f"MUBTKIR_BRANCH::{customer}::{a.name}"
-        qr_img = generate_branch_qr_data_url(qr_text)
+        qr_color = _get_qr_color(customer, a.name)
+        qr_img = generate_branch_qr_data_url(qr_text, module_color=qr_color)
         results.append({
             "address_name": a.name,
             "branch_title": branch_label,
@@ -121,7 +153,7 @@ def get_customer_branch_qr(customer, address_name):
     customer_name = frappe.db.get_value("Customer", customer, "customer_name") or customer
     addr = frappe.get_doc("Address", address_name)
     qr_text = f"MUBTKIR_BRANCH::{customer}::{address_name}"
-    qr_img = generate_branch_qr_data_url(qr_text)
+    qr_img = generate_branch_qr_data_url(qr_text, module_color=_get_qr_color(customer, address_name))
 
     return {
         "customer": customer,
@@ -260,35 +292,26 @@ def get_branch_qr_card_html(customer, address_name):
     return html
 
 
-@frappe.whitelist()
-def get_all_branches_qr_cards_html(customer):
-    """
-    Returns a styled, printable HTML containing unified A6 QR stickers for all branches of a customer.
-    """
-    branches = get_customer_branches(customer)
-    if not branches:
-        frappe.throw(_("No linked addresses/branches found for this customer. Please add an address first."))
-
-    company_name = (
-        frappe.defaults.get_user_default("Company")
-        or frappe.db.get_single_value("Global Defaults", "default_company")
-        or ""
-    )
+def _build_customer_qr_cards(customer, company_name):
+    """Build A4 grid card HTML fragments for a customer's branches (or main customer card if no branches)."""
     cust_name = frappe.db.get_value("Customer", customer, "customer_name") or customer
-    cards_html = []
     cust_name_esc = frappe.utils.escape_html(cust_name or "")
-    for b in branches:
-        qr_img = b.get("qr_image") or ""
-        branch_title = frappe.utils.escape_html(b.get("branch_title") or b.get("address_name") or "")
-        company_esc = frappe.utils.escape_html(company_name or "")
-        company_html = f'<div class="company-name">{company_esc}</div>' if company_esc else ""
-        branch_html = (
-            f'<div class="branch-name">🏢 {branch_title}</div>'
-            if branch_title and branch_title != cust_name_esc
-            else ""
-        )
+    company_esc = frappe.utils.escape_html(company_name or "")
+    company_html = f'<div class="company-name">{company_esc}</div>' if company_esc else ""
 
-        cards_html.append(f"""
+    branches = get_customer_branches(customer)
+    cards = []
+
+    if branches:
+        for b in branches:
+            qr_img = b.get("qr_image") or ""
+            branch_title = frappe.utils.escape_html(b.get("branch_title") or b.get("address_name") or "")
+            branch_html = (
+                f'<div class="branch-name">🏢 {branch_title}</div>'
+                if branch_title and branch_title != cust_name_esc
+                else ""
+            )
+            cards.append(f"""
         <div class="a6-sticker">
             <div class="a6-card">
                 <div style="width:100%;">
@@ -303,13 +326,36 @@ def get_all_branches_qr_cards_html(customer):
             </div>
         </div>
         """)
+    else:
+        qr_text = f"MUBTKIR_CUSTOMER::{customer}"
+        qr_img = generate_branch_qr_data_url(qr_text, module_color=_get_qr_color(customer))
+        cards.append(f"""
+        <div class="a6-sticker">
+            <div class="a6-card">
+                <div style="width:100%;">
+                    {company_html}
+                    <div class="customer-name">{cust_name_esc}</div>
+                </div>
+                <div class="qr-box">
+                    <img src="{qr_img}" alt="Customer QR Code" />
+                </div>
+                <div class="a6-footer">Powered By MUBTKIR ERP</div>
+            </div>
+        </div>
+        """)
 
+    return cards
+
+
+def _render_a4_qr_cards_page(cards_html, title_text):
+    """Render a printable A4 3x4 grid HTML page containing the given QR cards."""
     all_cards_str = "\n".join(cards_html)
+    title_esc = frappe.utils.escape_html(title_text or _("Customer QR Card"))
     return f"""<!DOCTYPE html>
 <html dir="rtl" lang="ar">
 <head>
     <meta charset="utf-8">
-    <title>{_("Customer QR Card")} - {cust_name_esc}</title>
+    <title>{title_esc}</title>
     <style>
         @page {{
             size: A4 portrait;
@@ -344,14 +390,14 @@ def get_all_branches_qr_cards_html(customer):
         .stickers-grid {{
             display: grid;
             grid-template-columns: repeat(3, 1fr);
-            gap: 4mm;
+            gap: 3mm;
             width: 100%;
             max-width: 170mm;
             margin: 10mm auto;
         }}
         .a6-sticker {{
             width: 100%;
-            height: 81mm;
+            height: 61mm;
             display: flex;
             justify-content: center;
             break-inside: avoid;
@@ -362,39 +408,39 @@ def get_all_branches_qr_cards_html(customer):
             height: 100%;
             border: 2px solid #F28C28;
             border-radius: 8px;
-            padding: 2.5mm 2mm;
+            padding: 2mm;
             display: flex;
             flex-direction: column;
             align-items: center;
             text-align: center;
             justify-content: center;
-            gap: 1.5mm;
+            gap: 1mm;
             overflow: hidden;
         }}
         .company-name {{
-            font-size: 22px;
+            font-size: 18px;
             font-weight: 900;
             color: #111827;
-            margin-bottom: 4px;
-            line-height: 1.25;
+            margin-bottom: 1px;
+            line-height: 1.2;
         }}
         .customer-name {{
-            font-size: 18px;
+            font-size: 16px;
             font-weight: 800;
             color: #111827;
-            margin: 2px 0;
-            line-height: 1.25;
+            margin: 1px 0;
+            line-height: 1.2;
         }}
         .branch-name {{
-            font-size: 16px;
+            font-size: 14px;
             font-weight: 700;
             color: #334155;
-            margin: 2px 0 0;
-            line-height: 1.25;
+            margin: 1px 0 0;
+            line-height: 1.2;
         }}
         .qr-box {{
-            width: 41mm;
-            height: 41mm;
+            width: 33mm;
+            height: 33mm;
             display: flex;
             align-items: center;
             justify-content: center;
@@ -408,7 +454,7 @@ def get_all_branches_qr_cards_html(customer):
         .a6-footer {{
             width: 100%;
             text-align: center;
-            font-size: 9px;
+            font-size: 8px;
             font-weight: 600;
             color: #6b7280;
             padding-top: 0;
@@ -431,6 +477,56 @@ def get_all_branches_qr_cards_html(customer):
     </div>
 </body>
 </html>"""
+
+
+@frappe.whitelist()
+def get_all_branches_qr_cards_html(customer):
+    """
+    Returns a styled, printable HTML containing unified QR stickers for all branches of a customer.
+    """
+    branches = get_customer_branches(customer)
+    if not branches:
+        frappe.throw(_("No linked addresses/branches found for this customer. Please add an address first."))
+
+    company_name = (
+        frappe.defaults.get_user_default("Company")
+        or frappe.db.get_single_value("Global Defaults", "default_company")
+        or ""
+    )
+    cust_name = frappe.db.get_value("Customer", customer, "customer_name") or customer
+    cards_html = _build_customer_qr_cards(customer, company_name)
+    return _render_a4_qr_cards_page(cards_html, f"{_('Customer QR Card')} - {cust_name}")
+
+
+@frappe.whitelist()
+def get_multiple_customers_qr_cards_html(customers):
+    """
+    Returns a styled, printable A4 3x4 HTML containing QR stickers for multiple selected customers.
+    """
+    if isinstance(customers, str):
+        try:
+            customers = json.loads(customers)
+        except Exception:
+            customers = [c.strip() for c in customers.split(",") if c.strip()]
+
+    if not customers or not isinstance(customers, list):
+        frappe.throw(_("Please select at least one customer."))
+
+    company_name = (
+        frappe.defaults.get_user_default("Company")
+        or frappe.db.get_single_value("Global Defaults", "default_company")
+        or ""
+    )
+
+    cards_html = []
+    for customer in customers:
+        if customer and frappe.db.exists("Customer", customer):
+            cards_html.extend(_build_customer_qr_cards(customer, company_name))
+
+    if not cards_html:
+        frappe.throw(_("No valid customers selected."))
+
+    return _render_a4_qr_cards_page(cards_html, _("Customer QR Cards"))
 
 
 @frappe.whitelist()
@@ -814,7 +910,6 @@ def get_customer_qr_card_data(customer, address_name=None):
     else:
         qr_text = f"MUBTKIR_CUSTOMER::{customer}"
 
-    qr_image = generate_branch_qr_data_url(qr_text)
     card_url = get_customer_card_url(customer, address_name)
 
     from pos_next.api.voucher import get_balance_value, get_balance_expiry_info
@@ -824,12 +919,9 @@ def get_customer_qr_card_data(customer, address_name=None):
     expiry_info = get_balance_expiry_info(customer, branch=address_name)
     mobile_no = get_recipient_mobile(customer, branch_address=address_name)
 
-    has_voucher_activity = voucher_balance > 0
-    if not has_voucher_activity and frappe.db.exists("DocType", "Prepaid Voucher Transaction"):
-        txn_filters = {"customer": customer}
-        if address_name and frappe.db.has_column("Prepaid Voucher Transaction", "branch"):
-            txn_filters["branch"] = address_name
-        has_voucher_activity = bool(frappe.db.exists("Prepaid Voucher Transaction", txn_filters))
+    has_voucher_activity = _has_voucher_activity(customer, address_name)
+    qr_color = VOUCHER_QR_COLOR if has_voucher_activity else CREDIT_QR_COLOR
+    qr_image = generate_branch_qr_data_url(qr_text, module_color=qr_color)
 
     import urllib.parse
     token = generate_customer_card_token(customer, address_name)

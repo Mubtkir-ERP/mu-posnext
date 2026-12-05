@@ -124,14 +124,14 @@ export async function printInvoice(invoiceData, printFormat = null, letterhead =
  * Fetch an invoice by name, resolve its POS Profile print settings,
  * then open the browser print window (with hidden iframe fallback if popups are blocked).
  */
-export async function printInvoiceByName(invoiceName, printFormat = null, letterhead = null, paper = "thermal", posProfile = null) {
+export async function printInvoiceByName(invoiceName, printFormat = null, letterhead = null, paper = "thermal", posProfile = null, doctypeParam = null) {
 	const printWindow = window.open("about:blank", "_blank", "width=800,height=600")
 
 	try {
 		let format = printFormat
 		let resolvedLetterhead = letterhead
 		let resolvedProfile = posProfile
-		let doctype = "Sales Invoice"
+		let doctype = doctypeParam || (String(invoiceName).startsWith("SAL-ORD-") ? "Sales Order" : "Sales Invoice")
 
 		if (!format) {
 			if (!resolvedProfile) {
@@ -192,22 +192,26 @@ export async function silentPrintInvoice(
 	posProfile = null,
 	letterhead = null,
 	preloadedPrint = null,
+	doctypeParam = null,
 ) {
 	let html = preloadedPrint?.html || null
 	let style = preloadedPrint?.style || ""
 
 	if (!html) {
 		let format = printFormat
+		let doctype = doctypeParam || (String(invoiceName).startsWith("SAL-ORD-") ? "Sales Order" : "Sales Invoice")
 		if (!format) {
 			let resolvedProfile = posProfile
 			if (!resolvedProfile) {
-				resolvedProfile = (await call("pos_next.api.invoices.get_invoice", { invoice_name: invoiceName }))?.pos_profile
+				const invoiceDoc = await call("pos_next.api.invoices.get_invoice", { invoice_name: invoiceName })
+				resolvedProfile = invoiceDoc?.pos_profile
+				doctype = invoiceDoc?.doctype || doctype
 			}
 			format = (await resolvePrintSettings(resolvedProfile, null, letterhead)).printFormat
 		}
 
 		const result = await call("frappe.www.printview.get_html_and_style", {
-			doc: "Sales Invoice",
+			doc: doctype,
 			name: invoiceName,
 			print_format: format,
 			no_letterhead: 1,
@@ -239,19 +243,20 @@ export async function printWithSilentFallback(invoiceData, printFormat = null) {
 	if (!invoiceName) throw new Error("Invalid invoice data — missing name")
 	const posProfile = invoiceData?.pos_profile || invoiceData?.posProfile || null
 	const letterhead = invoiceData?.letter_head || null
+	const doctype = invoiceData?.doctype || null
 	const preloadedPrint = invoiceData?.print_html
 		? { html: invoiceData.print_html, style: invoiceData.print_style || "" }
 		: null
 
 	try {
-		await silentPrintInvoice(invoiceName, printFormat, posProfile, letterhead, preloadedPrint)
+		await silentPrintInvoice(invoiceName, printFormat, posProfile, letterhead, preloadedPrint, doctype)
 		return { method: "silent", success: true }
 	} catch (err) {
 		log.warn("Silent print failed, falling back to browser:", err?.message || err)
 	}
 
 	try {
-		await printInvoiceByName(invoiceName, printFormat)
+		await printInvoiceByName(invoiceName, printFormat, letterhead, "thermal", posProfile, doctype)
 		return { method: "browser", success: true }
 	} catch (err) {
 		log.error("Browser print fallback also failed:", err)
