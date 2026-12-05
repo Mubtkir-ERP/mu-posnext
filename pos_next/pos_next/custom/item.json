@@ -167,7 +167,7 @@
    "fieldtype": "Section Break",
    "hidden": 0,
    "idx": 0,
-   "insert_after": "mu_voucher_validity_days",
+   "insert_after": "uoms",
    "is_system_generated": 0,
    "is_virtual": 0,
    "label": "Restaurant & Kitchen",
