@@ -87,6 +87,8 @@ export const usePOSCartStore = defineStore("posCart", () => {
 		customer,
 		customerAddress,
 		customerBranches,
+		customerBranchTitle,
+		isBranchLockedByQr,
 		subtotal,
 		totalTax,
 		totalDiscount,
@@ -244,6 +246,8 @@ export const usePOSCartStore = defineStore("posCart", () => {
 		customer.value = null
 		customerAddress.value = null
 		customerBranches.value = []
+		customerBranchTitle.value = ""
+		isBranchLockedByQr.value = false
 		appliedOffers.value = []
 		appliedCoupon.value = null
 		currentDraftId.value = null
@@ -335,10 +339,19 @@ export const usePOSCartStore = defineStore("posCart", () => {
 
 
 
-	async function setCustomer(selectedCustomer) {
-		customer.value = selectedCustomer
-		customerAddress.value = null
+	async function setCustomer(selectedCustomer, options = {}) {
+		const {
+			branchAddress = null,
+			branchTitle = "",
+			lockBranch = false,
+		} = options || {}
+
+		// Apply branch lock & address BEFORE mutating customer.value so watchers see the locked branch immediately
+		customerAddress.value = branchAddress || null
+		customerBranchTitle.value = branchTitle || ""
+		isBranchLockedByQr.value = Boolean(lockBranch && branchAddress)
 		customerBranches.value = []
+		customer.value = selectedCustomer
 
 		if (selectedCustomer) {
 			const custId = selectedCustomer.name || selectedCustomer
@@ -346,8 +359,15 @@ export const usePOSCartStore = defineStore("posCart", () => {
 				const branches = await call("pos_next.operations.customer_branches.get_customer_branches", { customer: custId })
 				if (branches && Array.isArray(branches) && branches.length > 0) {
 					customerBranches.value = branches
-					const primary = branches.find((b) => b.is_primary)
-					customerAddress.value = primary ? primary.address_name : branches[0].address_name
+					if (branchAddress) {
+						const matched = branches.find((b) => b.address_name === branchAddress)
+						customerAddress.value = branchAddress
+						customerBranchTitle.value = matched?.branch_title || branchTitle || branchAddress
+					} else if (!isBranchLockedByQr.value) {
+						const primary = branches.find((b) => b.is_primary) || branches[0]
+						customerAddress.value = primary.address_name
+						customerBranchTitle.value = primary.branch_title || primary.address_name
+					}
 				}
 			} catch (e) {
 				console.error("Failed to load customer branches:", e)
@@ -356,7 +376,18 @@ export const usePOSCartStore = defineStore("posCart", () => {
 	}
 
 	function setCustomerAddress(addressName) {
-		customerAddress.value = addressName
+		if (isBranchLockedByQr.value && customerAddress.value && addressName !== customerAddress.value) {
+			return
+		}
+		customerAddress.value = addressName || null
+		if (!addressName) {
+			customerBranchTitle.value = ""
+			return
+		}
+		const matched = (customerBranches.value || []).find((b) => b.address_name === addressName)
+		if (matched) {
+			customerBranchTitle.value = matched.branch_title || addressName
+		}
 	}
 
 	function setOrderType(type) {
@@ -1777,6 +1808,8 @@ export const usePOSCartStore = defineStore("posCart", () => {
 		customer,
 		customerAddress,
 		customerBranches,
+		customerBranchTitle,
+		isBranchLockedByQr,
 		subtotal,
 		totalTax,
 		totalDiscount,

@@ -5,7 +5,14 @@
 import frappe
 from frappe import _
 from frappe.utils import nowdate, now_datetime, get_first_day, get_last_day, flt, cint
-from pos_next.api.whatsapp_hook import send_whatsapp
+from pos_next.api.whatsapp_hook import (
+    get_branch_mobile,
+    get_customer_mobile,
+    get_last_whatsapp_error,
+    get_public_site_url,
+    send_whatsapp,
+    send_whatsapp_document,
+)
 from pos_next.api.security import require_pos_profile_access
 import secrets
 import json
@@ -678,6 +685,16 @@ def confirm_branch_sales_order(sales_order, otp):
     except Exception as dn_err:
         frappe.log_error(f"Failed to auto-create Delivery Note for {so.name}: {dn_err}", "Gas Auto Delivery Note")
 
+    try:
+        from pos_next.api.whatsapp_invoice import queue_delivery_order_whatsapp
+        queue_delivery_order_whatsapp(
+            so.name,
+            delivery_note_name=dn_name,
+            branch_address=so.get("customer_address") or so.get("shipping_address_name"),
+        )
+    except Exception:
+        frappe.log_error(frappe.get_traceback(), "Confirm Branch SO WhatsApp Queue Error")
+
     return {
         "status": "confirmed",
         "sales_order": so.name,
@@ -951,11 +968,167 @@ def get_customer_qr_card_data(customer, address_name=None):
     }
 
 
+def _build_qr_card_whatsapp_message(data):
+    """Build WhatsApp caption/text for a customer or branch QR card."""
+    company_line = f"*{data['company_name']}*\n" if data.get("company_name") else ""
+    branch_line = f"🏢 الفرع: {data['branch_title']}\n" if data.get("branch_title") else ""
+    balance_line = (
+        f"🎟️ رصيد القسائم المتاح: *{data['voucher_balance']}*\n"
+        if data.get("has_voucher_activity") or cint(data.get("voucher_balance")) > 0
+        else ""
+    )
+
+    return (
+        f"{company_line}"
+        f"مرحباً {data['customer_name']}،\n"
+        f"{branch_line}"
+        f"{balance_line}"
+        f"📱 بطاقة رمز الـ QR الخاصة بكم:\n"
+        f"{data['card_url']}\n\n"
+        f"يرجى إبراز رمز الـ QR للسائق أو الكاشير عند الخدمة."
+    )
+
+
+def _render_qr_card_pdf_bytes(data):
+    """Render an A6 QR card sticker to PDF bytes (using PNG or inline SVG for crisp wkhtmltopdf output)."""
+    qr_html = ""
+    qr_text = data.get("qr_data") or ""
+    qr_color = VOUCHER_QR_COLOR if data.get("has_voucher_activity") else CREDIT_QR_COLOR
+
+    # Prefer PNG data URL for maximum wkhtmltopdf compatibility; fallback to inline SVG
+    png_url = ""
+    try:
+        import qrcode
+        qr_obj = qrcode.QRCode(
+            version=1,
+            error_correction=qrcode.constants.ERROR_CORRECT_M,
+            box_size=10,
+            border=2,
+        )
+        qr_obj.add_data(qr_text)
+        qr_obj.make(fit=True)
+        img = qr_obj.make_image(fill_color=qr_color, back_color="white")
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        png_url = f"data:image/png;base64,{base64.b64encode(buf.getvalue()).decode('utf-8')}"
+    except Exception:
+        png_url = ""
+
+    if png_url:
+        qr_html = f'<img src="{png_url}" alt="QR Code" style="width:74mm;height:74mm;object-fit:contain;" />'
+    else:
+        qr_img = data.get("qr_image") or ""
+        if qr_img.startswith("data:image/svg+xml;base64,"):
+            svg_raw = base64.b64decode(qr_img.split(",", 1)[1]).decode("utf-8", errors="ignore")
+            if "<svg" in svg_raw:
+                svg_raw = svg_raw[svg_raw.index("<svg"):]
+            qr_html = svg_raw
+        elif qr_img:
+            qr_html = f'<img src="{qr_img}" alt="QR Code" style="width:74mm;height:74mm;object-fit:contain;" />'
+
+    company_esc = frappe.utils.escape_html(data.get("company_name") or "")
+    cust_esc = frappe.utils.escape_html(data.get("customer_name") or data.get("customer") or "")
+    branch_esc = frappe.utils.escape_html(data.get("branch_title") or "")
+    branch_block = (
+        f'<div style="font-size:15px;font-weight:700;color:#334155;margin-top:4px;">{branch_esc}</div>'
+        if branch_esc and branch_esc != cust_esc
+        else ""
+    )
+    company_block = (
+        f'<div style="font-size:18px;font-weight:900;color:#111827;margin-bottom:8px;">{company_esc}</div>'
+        if company_esc
+        else ""
+    )
+
+    html = f"""<!DOCTYPE html>
+<html dir="rtl" lang="ar">
+<head>
+    <meta charset="utf-8">
+    <style>
+        @page {{ size: A6 portrait; margin: 5mm; }}
+        * {{ box-sizing: border-box; }}
+        body {{
+            margin: 0;
+            padding: 0;
+            font-family: "DejaVu Sans", "Cairo", Arial, sans-serif;
+            direction: rtl;
+            background: #ffffff;
+        }}
+        .card {{
+            width: 95mm;
+            height: 136mm;
+            margin: 0 auto;
+            border: 3px solid #F28C28;
+            border-radius: 12px;
+            padding: 6mm 4mm;
+            text-align: center;
+        }}
+        .qr-wrap {{
+            margin: 6mm auto;
+            width: 76mm;
+            height: 76mm;
+            text-align: center;
+        }}
+        .footer {{
+            font-size: 9px;
+            font-weight: 600;
+            color: #6b7280;
+            margin-top: 4mm;
+        }}
+    </style>
+</head>
+<body>
+    <div class="card">
+        {company_block}
+        <div style="font-size:20px;font-weight:800;color:#111827;">{cust_esc}</div>
+        {branch_block}
+        <div class="qr-wrap">{qr_html}</div>
+        <div class="footer">Powered By Mubtkir ERP</div>
+    </div>
+</body>
+</html>"""
+    from frappe.utils.pdf import get_pdf
+    return get_pdf(html, options={"page-size": "A6", "margin-top": "5mm", "margin-bottom": "5mm", "margin-left": "5mm", "margin-right": "5mm"})
+
+
+def _deliver_qr_card_whatsapp(data, recipient, site_url=None):
+    """Send QR card PDF + caption link via WhatsApp, falling back to text link if PDF fails."""
+    message = _build_qr_card_whatsapp_message(data)
+    sent = False
+    try:
+        pdf_bytes = _render_qr_card_pdf_bytes(data)
+        if pdf_bytes:
+            label_part = data.get("address_name") or data.get("customer") or "Customer"
+            safe_file = f"QR-Card-{label_part}.pdf".replace("/", "-").replace(" ", "-")
+            sent = send_whatsapp_document(
+                mobile_no=recipient,
+                file_content=pdf_bytes,
+                file_name=safe_file,
+                caption=message,
+                content_type="document",
+                site_url=site_url,
+            )
+    except Exception:
+        frappe.log_error(frappe.get_traceback(), "QR Card PDF render failed; falling back to text")
+        sent = False
+
+    if not sent:
+        sent = send_whatsapp(recipient, message)
+    return sent
+
+
 @frappe.whitelist()
 def send_customer_qr_whatsapp(customer, address_name=None, mobile_no=None):
-    """Send customer's digital voucher & QR card URL via WhatsApp."""
+    """Send a single customer or branch QR card via WhatsApp."""
+    address_name = (address_name or "").strip() or None
     data = get_customer_qr_card_data(customer, address_name)
-    recipient = (mobile_no or data.get("mobile_no") or "").strip()
+
+    if mobile_no and str(mobile_no).strip():
+        recipient = str(mobile_no).strip()
+    elif address_name:
+        recipient = (get_branch_mobile(address_name) or get_customer_mobile(customer) or "").strip()
+    else:
+        recipient = (data.get("mobile_no") or "").strip()
 
     if not recipient:
         frappe.throw(
@@ -963,31 +1136,164 @@ def send_customer_qr_whatsapp(customer, address_name=None, mobile_no=None):
             title=_("Missing Mobile Number"),
         )
 
-    company_line = f"*{data['company_name']}*\n" if data.get("company_name") else ""
-    branch_line = f"🏢 الفرع: {data['branch_title']}\n" if data.get("branch_title") else ""
-    balance_line = f"🎟️ رصيد القسائم المتاح: *{data['voucher_balance']}*\n"
-
-    message = (
-        f"{company_line}"
-        f"مرحباً {data['customer_name']}،\n"
-        f"{branch_line}"
-        f"{balance_line}"
-        f"📱 يمكنك عرض رمز الـ QR الخاص بك ومتابعة رصيد قسائمك مباشرة عبر الرابط التالي:\n"
-        f"{data['card_url']}\n\n"
-        f"أبرز هذا الرمز للموظف عند زيارتك لاستخدام رصيدك بسهولة."
-    )
-
-    sent = send_whatsapp(recipient, message)
+    site_url = get_public_site_url()
+    sent = _deliver_qr_card_whatsapp(data, recipient, site_url=site_url)
     if not sent:
-        frappe.throw(
-            _("Could not send WhatsApp message. Please verify WhatsApp integration settings."),
-            title=_("WhatsApp Failed"),
+        detail = get_last_whatsapp_error()
+        err_msg = (
+            _("Could not send WhatsApp message: {0}").format(detail)
+            if detail
+            else _("Could not send WhatsApp message. Please verify WhatsApp integration settings.")
         )
+        frappe.throw(err_msg, title=_("WhatsApp Failed"))
 
     return {
         "sent": True,
         "mobile_no": recipient,
         "card_url": data["card_url"],
+        "branch_title": data.get("branch_title") or "",
+    }
+
+
+@frappe.whitelist()
+def send_multiple_branches_qr_whatsapp(customer, address_names=None):
+    """Send QR cards for multiple selected branches of a customer, each to its own branch phone."""
+    if not customer or not frappe.db.exists("Customer", customer):
+        frappe.throw(_("Customer not found"))
+
+    if isinstance(address_names, str):
+        raw = address_names.strip()
+        if raw.startswith("["):
+            try:
+                address_names = json.loads(raw)
+            except Exception:
+                address_names = [a.strip() for a in raw.split(",") if a.strip()]
+        elif raw:
+            address_names = [a.strip() for a in raw.split(",") if a.strip()]
+        else:
+            address_names = []
+
+    all_branches = get_customer_branches(customer)
+    if not all_branches:
+        # Customer has no branches: send main customer QR card
+        res = send_customer_qr_whatsapp(customer, address_name=None)
+        return {
+            "sent_count": 1,
+            "failed_count": 0,
+            "sent": [{"branch_title": customer, "mobile_no": res.get("mobile_no")}],
+            "failed": [],
+        }
+
+    selected_set = set(address_names) if isinstance(address_names, list) and address_names else None
+    targets = [
+        b for b in all_branches
+        if selected_set is None or b.get("address_name") in selected_set
+    ]
+    if not targets:
+        frappe.throw(_("Please select at least one branch."))
+
+    site_url = get_public_site_url()
+    fallback_customer_mobile = get_customer_mobile(customer)
+    sent_items = []
+    failed_items = []
+
+    for b in targets:
+        addr_name = b.get("address_name")
+        b_title = b.get("branch_title") or addr_name
+        branch_mobile = get_branch_mobile(addr_name) or fallback_customer_mobile
+        if not branch_mobile:
+            failed_items.append({
+                "address_name": addr_name,
+                "branch_title": b_title,
+                "reason": _("Missing mobile/phone number"),
+            })
+            continue
+
+        try:
+            data = get_customer_qr_card_data(customer, addr_name)
+            ok = _deliver_qr_card_whatsapp(data, branch_mobile, site_url=site_url)
+            if ok:
+                sent_items.append({
+                    "address_name": addr_name,
+                    "branch_title": b_title,
+                    "mobile_no": branch_mobile,
+                })
+            else:
+                failed_items.append({
+                    "address_name": addr_name,
+                    "branch_title": b_title,
+                    "reason": get_last_whatsapp_error() or _("WhatsApp service unavailable"),
+                })
+        except Exception as exc:
+            failed_items.append({
+                "address_name": addr_name,
+                "branch_title": b_title,
+                "reason": str(exc),
+            })
+
+    if not sent_items and failed_items:
+        reasons = "؛ ".join(f"{f['branch_title']}: {f['reason']}" for f in failed_items[:3])
+        frappe.throw(
+            _("Could not send any branch QR cards via WhatsApp ({0}).").format(reasons),
+            title=_("WhatsApp Failed"),
+        )
+
+    return {
+        "sent_count": len(sent_items),
+        "failed_count": len(failed_items),
+        "sent": sent_items,
+        "failed": failed_items,
+    }
+
+
+@frappe.whitelist()
+def send_multiple_customers_qr_whatsapp(customers):
+    """Send QR cards via WhatsApp for multiple selected customers (each branch to its branch phone)."""
+    if isinstance(customers, str):
+        try:
+            customers = json.loads(customers)
+        except Exception:
+            customers = [c.strip() for c in customers.split(",") if c.strip()]
+
+    if not customers or not isinstance(customers, list):
+        frappe.throw(_("Please select at least one customer."))
+
+    total_sent = 0
+    total_failed = 0
+    failures = []
+
+    for cust in customers:
+        if not cust or not frappe.db.exists("Customer", cust):
+            continue
+        branches = get_customer_branches(cust)
+        if branches:
+            try:
+                res = send_multiple_branches_qr_whatsapp(cust)
+                total_sent += cint(res.get("sent_count"))
+                total_failed += cint(res.get("failed_count"))
+                for f in res.get("failed") or []:
+                    failures.append(f"{cust} ({f.get('branch_title')}): {f.get('reason')}")
+            except Exception as exc:
+                total_failed += len(branches)
+                failures.append(f"{cust}: {exc}")
+        else:
+            try:
+                send_customer_qr_whatsapp(cust)
+                total_sent += 1
+            except Exception as exc:
+                total_failed += 1
+                failures.append(f"{cust}: {exc}")
+
+    if total_sent == 0 and total_failed > 0:
+        frappe.throw(
+            _("Could not send QR cards via WhatsApp: {0}").format(" | ".join(failures[:3])),
+            title=_("WhatsApp Failed"),
+        )
+
+    return {
+        "sent_count": total_sent,
+        "failed_count": total_failed,
+        "failures": failures[:10],
     }
 
 

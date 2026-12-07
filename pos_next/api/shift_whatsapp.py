@@ -45,6 +45,8 @@ def notify_shift_close(doc, method=None):
 		if not cint(cfg.get("enabled")) or not cfg.get("mobile"):
 			return
 
+		from pos_next.api.whatsapp_hook import get_public_site_url
+
 		frappe.enqueue(
 			"pos_next.api.shift_whatsapp._send_shift_close_whatsapp",
 			queue="short",
@@ -54,54 +56,40 @@ def notify_shift_close(doc, method=None):
 			print_format=cfg.get("print_format") or None,
 			cashier=doc.get("user") or frappe.session.user,
 			owner=doc.get("owner") or frappe.session.user,
+			site_url=get_public_site_url(),
 		)
 	except Exception:
 		# Never block closing the shift because of a notification problem.
 		frappe.log_error(frappe.get_traceback(), "Shift close WhatsApp queue failed")
 
 
-def _send_shift_close_whatsapp(closing_shift_name, mobile, print_format=None, cashier=None, owner=None):
+def _send_shift_close_whatsapp(closing_shift_name, mobile, print_format=None, cashier=None, owner=None, site_url=None):
 	"""Background worker: render closing PDF and insert WhatsApp Message."""
 	try:
-		pdf = frappe.get_print(
-			"POS Closing Shift", closing_shift_name, print_format=print_format, as_pdf=True
-		)
+		from pos_next.api.whatsapp_hook import send_whatsapp_document
 
-		# Persist as a temporary PUBLIC file — Evolution/Meta must fetch it over
-		# HTTP. The ``wa-temp-`` prefix is cleaned up automatically after 48h.
+		prev_user = frappe.session.user
+		try:
+			frappe.set_user("Administrator")
+			pdf = frappe.get_print(
+				"POS Closing Shift", closing_shift_name, print_format=print_format, as_pdf=True
+			)
+		finally:
+			frappe.set_user(prev_user)
+
 		safe = f"POS-Closing-{closing_shift_name}.pdf".replace("/", "-")
-		temp_name = f"wa-temp-{frappe.generate_hash(length=8)}-{safe}"
-		file_doc = frappe.get_doc(
-			{"doctype": "File", "file_name": temp_name, "content": pdf, "is_private": 0}
-		).insert(ignore_permissions=True)
-
 		cashier = cashier or frappe.session.user
 		caption = _("POS Shift Closing Details {0} — Cashier: {1}").format(
 			closing_shift_name, cashier
 		)
-
-		# Build and queue the outgoing WhatsApp document message via the app's
-		# central router (same mechanism the scheduled-report feature uses).
-		from frappe_whatsapp.utils.messaging import (
-			get_default_channel,
-			normalize_number,
-			resolve_instance_name,
+		send_whatsapp_document(
+			mobile_no=mobile,
+			file_content=pdf,
+			file_name=safe,
+			caption=caption,
+			content_type="document",
+			site_url=site_url,
+			owner=owner,
 		)
-
-		data = {
-			"doctype": "WhatsApp Message",
-			"type": "Outgoing",
-			"to": normalize_number(mobile),
-			"message": caption,
-			"message_type": "Manual",
-			"content_type": "document",
-			"attach": file_doc.file_url,
-			"channel": get_default_channel(),
-		}
-		if data["channel"] == "Evolution":
-			data["send_from_instance"] = resolve_instance_name(
-				None, user=owner or frappe.session.user
-			)
-		frappe.get_doc(data).insert(ignore_permissions=True)
 	except Exception:
 		frappe.log_error(frappe.get_traceback(), "Shift close WhatsApp failed")

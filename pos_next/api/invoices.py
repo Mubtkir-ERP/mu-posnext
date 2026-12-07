@@ -1009,9 +1009,10 @@ def update_invoice(data):
                 item.branch = pos_profile_doc.branch
 
         # Preserve customer branch / address if provided from POS
-        if data.get("customer_address"):
-            invoice_doc.customer_address = data.get("customer_address")
-            invoice_doc.shipping_address_name = data.get("customer_address")
+        requested_customer_address = data.get("customer_address") or data.get("shipping_address_name")
+        if requested_customer_address:
+            invoice_doc.customer_address = requested_customer_address
+            invoice_doc.shipping_address_name = requested_customer_address
 
         # Do not resolve payment accounts from caller data at this stage. ERPNext
         # fills normal POS defaults below, then Point 4 revalidates every payment
@@ -1131,6 +1132,12 @@ def update_invoice(data):
             invoice_doc.set_missing_values()
         finally:
             frappe.flags.mute_messages = previous_mute_messages
+
+        # Re-pin customer branch address after set_missing_values() so ERPNext
+        # does not overwrite a scanned/selected branch with the primary address
+        if requested_customer_address:
+            invoice_doc.customer_address = requested_customer_address
+            invoice_doc.shipping_address_name = requested_customer_address
 
         if requested_payments:
             invoice_doc.set("payments", [])
@@ -1689,11 +1696,20 @@ def submit_invoice(invoice=None, data=None):
         # In Gas Mode, auto-create and submit Delivery Note for Sales Order so vehicle stock is deducted immediately
         delivery_note_name = None
         if doctype == "Sales Order":
+            branch_addr_for_delivery = (
+                invoice.get("customer_address")
+                or data.get("customer_address")
+                or invoice_doc.get("customer_address")
+                or invoice_doc.get("shipping_address_name")
+            )
             gas_mode = cint(frappe.db.get_value("POS Settings", {"pos_profile": pos_profile}, "mu_enable_gas_mode"))
             if gas_mode:
                 try:
                     from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
                     dn = make_delivery_note(invoice_doc.name)
+                    if branch_addr_for_delivery:
+                        dn.customer_address = branch_addr_for_delivery
+                        dn.shipping_address_name = branch_addr_for_delivery
                     dn.flags.ignore_permissions = True
                     dn.insert(ignore_permissions=True)
                     dn.submit()
@@ -1703,7 +1719,12 @@ def submit_invoice(invoice=None, data=None):
 
             # Best-effort WhatsApp PDF delivery for Sales Order (runs in background after commit)
             from pos_next.api.whatsapp_invoice import queue_delivery_order_whatsapp
-            queue_delivery_order_whatsapp(invoice_doc.name, pos_profile=pos_profile)
+            queue_delivery_order_whatsapp(
+                invoice_doc.name,
+                pos_profile=pos_profile,
+                delivery_note_name=delivery_note_name,
+                branch_address=branch_addr_for_delivery,
+            )
         elif doctype == "Sales Invoice":
             send_whatsapp_flag = cint(invoice.get("send_whatsapp") or data.get("send_whatsapp"))
             if send_whatsapp_flag and frappe.db.has_column("POS Settings", "mu_enable_whatsapp_digital_receipt"):

@@ -40,6 +40,17 @@
 					<!-- Form Body -->
 					<div class="flex-1 overflow-y-auto p-6 flex flex-col gap-5">
 
+						<!-- Server / Validation Error Alert -->
+						<div
+							v-if="apiError"
+							class="p-3 rounded-xl border border-red-200 bg-red-50 text-xs font-semibold text-red-700 flex items-start gap-2"
+						>
+							<svg class="w-4 h-4 text-red-500 flex-shrink-0 mt-0.5" fill="currentColor" viewBox="0 0 20 20">
+								<path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clip-rule="evenodd"/>
+							</svg>
+							<span class="flex-1 break-words">{{ apiError }}</span>
+						</div>
+
 						<!-- Amount -->
 						<div class="flex flex-col gap-1.5">
 							<label class="text-sm font-semibold text-gray-700">
@@ -61,7 +72,7 @@
 									:class="{ 'border-red-400 bg-red-50': errors.amount }"
 									style="padding-inline-start: 2.5rem; padding-inline-end: 1rem"
 									@keyup.enter="submitDisbursement"
-									@input="errors.amount = ''"
+									@input="errors.amount = ''; apiError = ''"
 								/>
 							</div>
 							<p v-if="errors.amount" class="text-xs text-red-500 flex items-center gap-1">
@@ -107,7 +118,7 @@
 								:placeholder="__('e.g. Employee advance – John, maintenance fee ...')"
 								class="w-full border border-gray-200 rounded-xl py-3 px-4 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-amber-300 focus:border-amber-400 bg-gray-50 hover:bg-white transition-colors resize-none"
 								:class="{ 'border-red-400 bg-red-50': errors.reason }"
-								@input="errors.reason = ''"
+								@input="errors.reason = ''; apiError = ''"
 							/>
 							<p v-if="errors.reason" class="text-xs text-red-500 flex items-center gap-1">
 								<svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clip-rule="evenodd"/></svg>
@@ -218,9 +229,37 @@
 import { ref, reactive, computed, watch, nextTick, onBeforeUnmount } from "vue"
 import { call } from "@/utils/apiWrapper"
 import { logger } from "@/utils/logger"
+import { useToast } from "@/composables/useToast"
 import { getPersistentRequestId, clearPersistentRequestId } from "@/utils/idempotency"
 
 const log = logger.create("CashDisbursement")
+const { showSuccess, showError, showWarning } = useToast()
+
+function extractServerError(err, fallback) {
+	const strip = (s) => String(s || "").replace(/<[^>]*>?/gm, "").trim()
+	try {
+		if (err?._server_messages) {
+			const arr = JSON.parse(err._server_messages)
+			const parts = arr.map((m) => {
+				try {
+					const o = JSON.parse(m)
+					return o?.message ?? o
+				} catch {
+					return m
+				}
+			})
+			const msg = strip(parts.filter(Boolean).join(" — "))
+			if (msg) return msg
+		}
+	} catch (_) {
+		// ignore parse error
+	}
+	if (Array.isArray(err?.messages) && err.messages.length) {
+		const msg = strip(err.messages.join(" — "))
+		if (msg) return msg
+	}
+	return strip(err?.message) || fallback
+}
 
 // ─── Props & Emits ───────────────────────────────────────────────────────────
 const props = defineProps({
@@ -242,6 +281,7 @@ const disbursementAccounts = ref([])
 const history = ref([])
 const availableCash = ref(0)
 const loadingCash = ref(false)
+const apiError = ref("")
 
 // OTP step (enabled per POS Profile): a code is sent to the supervisor's
 // WhatsApp and must be entered before the disbursement is recorded.
@@ -334,14 +374,12 @@ async function resendOtp() {
 			otpMasked.value = data.masked_mobile || otpMasked.value
 			if (data.digits) otpDigits.value = Number(data.digits)
 			startOtpCountdown()
-			window.frappe?.show_alert?.({ message: __("A new code was sent to the supervisor WhatsApp"), indicator: "blue" })
+			showSuccess(__("A new code was sent to the supervisor WhatsApp"))
 		}
 	} catch (err) {
-		window.frappe?.msgprint?.({
-			title: __("Error"),
-			message: err?.messages?.[0] || err?.message || __("Could not resend the code"),
-			indicator: "red",
-		})
+		const msg = extractServerError(err, __("Could not resend the code"))
+		apiError.value = msg
+		showError(msg)
 	} finally {
 		resending.value = false
 	}
@@ -362,6 +400,7 @@ function resetForm() {
 	form.reason = ""
 	errors.amount = ""
 	errors.reason = ""
+	apiError.value = ""
 	resetOtp()
 }
 
@@ -418,6 +457,7 @@ async function loadAvailableCash() {
 	} catch (err) {
 		log.warn("Could not load available cash:", err?.message)
 		availableCash.value = 0
+		apiError.value = extractServerError(err, __("Could not load available cash in drawer."))
 	} finally {
 		loadingCash.value = false
 	}
@@ -426,9 +466,10 @@ async function loadAvailableCash() {
 async function submitDisbursement() {
 	// In OTP mode the button submits the code; the amount/reason were already
 	// validated when the code was requested.
+	apiError.value = ""
 	if (!otpRequired.value && !validate()) return
 	if (otpRequired.value && !otpCode.value) {
-		window.frappe?.show_alert?.({ message: __("Enter the verification code sent via WhatsApp"), indicator: "orange" })
+		showWarning(__("Enter the verification code sent via WhatsApp"))
 		return
 	}
 
@@ -460,10 +501,7 @@ async function submitDisbursement() {
 			otpMasked.value = data.masked_mobile || ""
 			if (data.digits) otpDigits.value = Number(data.digits)
 			startOtpCountdown()
-			window.frappe?.show_alert?.({
-				message: `${__("A verification code was sent to the supervisor WhatsApp")} ${otpMasked.value}`,
-				indicator: "blue",
-			})
+			showSuccess(`${__("A verification code was sent to the supervisor WhatsApp")} ${otpMasked.value}`)
 			return
 		}
 
@@ -481,23 +519,18 @@ async function submitDisbursement() {
 		// Notify parent
 		emit("disbursed", { amount: data.amount, reason: data.reason, name: data.name })
 
-		// Show success toast using frappe
-		window.frappe?.show_alert?.({
-			message: `${__("Cash disbursement recorded")}: ${formatCurrency(data.amount)}`,
-			indicator: "green",
-		})
+		// Show success toast in POS SPA
+		showSuccess(`${__("Cash disbursement recorded")}: ${formatCurrency(data.amount)}`)
 
 		// Reset and close automatically after a successful disbursement.
 		resetForm()
 		emit("update:show", false)
 
 	} catch (err) {
-		log.error("Disbursement failed:", err?.message)
-		window.frappe?.msgprint?.({
-			title: __("Error"),
-			message: err?.messages?.[0] || err?.message || __("Failed to record disbursement."),
-			indicator: "red",
-		})
+		log.error("Disbursement failed:", err)
+		const msg = extractServerError(err, __("Failed to record disbursement."))
+		apiError.value = msg
+		showError(msg)
 	} finally {
 		submitting.value = false
 	}
@@ -507,6 +540,7 @@ async function cancelDisbursement(item) {
 	if (!confirm(__("Cancel this disbursement of {0}?", [formatCurrency(item.amount)]))) return
 
 	cancellingId.value = item.name
+	apiError.value = ""
 	try {
 		await call(
 			"pos_next.api.cash_disbursement.cancel_disbursement",
@@ -515,17 +549,12 @@ async function cancelDisbursement(item) {
 		history.value = history.value.filter(d => d.name !== item.name)
 		loadAvailableCash()
 		emit("disbursed", { cancelled: true, name: item.name, amount: -item.amount })
-		window.frappe?.show_alert?.({
-			message: __("Disbursement cancelled"),
-			indicator: "orange",
-		})
+		showWarning(__("Disbursement cancelled"))
 	} catch (err) {
-		log.error("Cancel failed:", err?.message)
-		window.frappe?.msgprint?.({
-			title: __("Error"),
-			message: err?.messages?.[0] || err?.message || __("Failed to cancel disbursement."),
-			indicator: "red",
-		})
+		log.error("Cancel failed:", err)
+		const msg = extractServerError(err, __("Failed to cancel disbursement."))
+		apiError.value = msg
+		showError(msg)
 	} finally {
 		cancellingId.value = null
 	}
@@ -538,15 +567,21 @@ function close() {
 
 // ─── Watchers ────────────────────────────────────────────────────────────────
 watch(
-	() => props.show,
-	async (visible) => {
-		if (visible) {
-			resetForm()
+	() => [props.show, props.shiftName],
+	async ([visible, shift], prev) => {
+		if (visible && shift) {
+			const wasVisible = Array.isArray(prev) ? prev[0] : false
+			if (!wasVisible) {
+				resetForm()
+			}
 			await Promise.all([loadHistory(), loadAvailableCash()])
 			await nextTick()
-			amountInput.value?.focus()
+			if (!wasVisible) {
+				amountInput.value?.focus()
+			}
 		}
-	}
+	},
+	{ immediate: true }
 )
 </script>
 

@@ -22,7 +22,26 @@
         </div>
 
         <!-- Branch / Address selection for customer -->
-        <div v-if="branches.length > 1" class="p-3 rounded-lg bg-blue-50/60 border border-blue-200">
+        <div
+          v-if="isBranchLocked"
+          class="p-3 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-2"
+        >
+          <div class="min-w-0">
+            <div class="text-[11px] font-semibold text-emerald-700 flex items-center gap-1">
+              <span>🔒 {{ __('Branch locked via QR scan') }}</span>
+            </div>
+            <div class="text-sm font-bold text-gray-900 truncate mt-0.5">
+              🏢 {{ lockedBranchLabel }}
+            </div>
+          </div>
+          <span
+            v-if="selectedBranch && branchBalanceMap[selectedBranch] !== undefined"
+            class="text-xs font-bold text-emerald-800 bg-white border border-emerald-200 rounded-md px-2 py-1 flex-shrink-0"
+          >
+            {{ __('Branch balance: {0}', [branchBalanceMap[selectedBranch]]) }}
+          </span>
+        </div>
+        <div v-else-if="branches.length > 1" class="p-3 rounded-lg bg-blue-50/60 border border-blue-200">
           <div class="text-xs font-semibold text-blue-800 mb-1 flex items-center justify-between">
             <span class="flex items-center gap-1">
               <span>{{ __('Branch / Address') }}</span>
@@ -32,7 +51,8 @@
           </div>
           <select
             v-model="selectedBranch"
-            class="w-full text-sm font-semibold rounded-lg border-gray-300 p-2 bg-white text-gray-800 shadow-sm"
+            :disabled="isBranchLocked"
+            class="w-full text-sm font-semibold rounded-lg border-gray-300 p-2 bg-white text-gray-800 shadow-sm disabled:bg-gray-100 disabled:cursor-not-allowed"
             :class="hasBranchVouchers && !selectedBranch ? 'border-red-400 ring-1 ring-red-400' : ''"
           >
             <option value="">
@@ -157,6 +177,8 @@ const props = defineProps({
   openingShift: String,
   customer: [String, Object],
   initialAddress: String,
+  branchLocked: { type: Boolean, default: false },
+  lockedBranchTitle: { type: String, default: "" },
 })
 const emit = defineEmits(["update:modelValue", "redeemed"])
 const { showSuccess, showError } = useToast()
@@ -245,7 +267,18 @@ const branchBalance = ref(0)
 const hasBranchVouchers = ref(false)
 const branchBalanceMap = ref({})
 
+const isBranchLocked = computed(() => Boolean(props.branchLocked && props.initialAddress))
+const lockedBranchLabel = computed(() => {
+  if (props.lockedBranchTitle) return props.lockedBranchTitle
+  const found = branches.value.find((b) => b.address_name === (selectedBranch.value || props.initialAddress))
+  return found?.branch_title || selectedBranch.value || props.initialAddress || ""
+})
+
 watch(selectedBranch, async (newVal, oldVal) => {
+  if (isBranchLocked.value && props.initialAddress && newVal !== props.initialAddress) {
+    selectedBranch.value = props.initialAddress
+    return
+  }
   if (newVal !== oldVal && customerId.value) {
     await fetchBalanceOnly()
   }
@@ -285,7 +318,9 @@ async function loadBalance() {
         customer: customerId.value,
       })
       branches.value = (bRes && (bRes.message ?? bRes)) || []
-      if (props.initialAddress && branches.value.some(b => b.address_name === props.initialAddress)) {
+      if (isBranchLocked.value && props.initialAddress) {
+        selectedBranch.value = props.initialAddress
+      } else if (props.initialAddress && branches.value.some(b => b.address_name === props.initialAddress)) {
         selectedBranch.value = props.initialAddress
       } else if (branches.value.length === 1) {
         selectedBranch.value = branches.value[0].address_name
@@ -294,7 +329,7 @@ async function loadBalance() {
       }
     } catch (_) {
       branches.value = []
-      selectedBranch.value = ""
+      selectedBranch.value = isBranchLocked.value && props.initialAddress ? props.initialAddress : ""
     }
 
     await fetchBalanceOnly()

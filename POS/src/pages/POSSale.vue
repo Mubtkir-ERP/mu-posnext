@@ -394,6 +394,10 @@
 							<InvoiceCart
 								:items="cartStore.invoiceItems"
 								:customer="cartStore.customer"
+								:customer-address="cartStore.customerAddress"
+								:customer-branches="cartStore.customerBranches"
+								:customer-branch-title="cartStore.customerBranchTitle"
+								:branch-locked="cartStore.isBranchLockedByQr"
 								:subtotal="cartStore.subtotal"
 								:tax-amount="cartStore.totalTax"
 								:discount-amount="cartStore.totalDiscount"
@@ -407,6 +411,7 @@
 								:show-order-type="posSettingsStore.restaurantAllowOrderType"
 								:order-type="cartStore.orderType"
 								@update:order-type="cartStore.setOrderType"
+								@update:customer-address="cartStore.setCustomerAddress"
 								@update-quantity="cartStore.updateItemQuantity"
 								@remove-item="
 									(itemCode, uom) => cartStore.removeItem(itemCode, uom)
@@ -808,6 +813,8 @@
 				:opening-shift="shiftStore.currentShift?.name || ''"
 				:customer="cartStore.customer"
 				:initial-address="cartStore.customerAddress"
+				:branch-locked="cartStore.isBranchLockedByQr"
+				:locked-branch-title="cartStore.customerBranchTitle"
 				@redeemed="onVoucherRedeemed"
 			/>
 
@@ -1258,6 +1265,9 @@ function saveActiveCartRecovery() {
 			saved_at: Date.now(),
 			items: JSON.parse(JSON.stringify(cartStore.invoiceItems)),
 			customer: rawCustomer ? JSON.parse(JSON.stringify(rawCustomer)) : null,
+			customer_address: cartStore.customerAddress || null,
+			customer_branch_title: cartStore.customerBranchTitle || "",
+			branch_locked: Boolean(cartStore.isBranchLockedByQr),
 			additional_discount: Number(cartStore.additionalDiscount || 0),
 		};
 		sessionStorage.setItem(cartRecoveryKey(profile), JSON.stringify(snapshot));
@@ -1294,7 +1304,11 @@ async function restoreActiveCartRecovery(profile, { verify = false } = {}) {
 
 		if (snapshot.customer) {
 			try {
-				await cartStore.setCustomer(snapshot.customer);
+				await cartStore.setCustomer(snapshot.customer, {
+					branchAddress: snapshot.customer_address || null,
+					branchTitle: snapshot.customer_branch_title || "",
+					lockBranch: Boolean(snapshot.branch_locked),
+				});
 				await customerDisplayStore.refreshCustomerFinancials(snapshot.customer);
 			} catch (error) {
 				log.warn("Recovered cart; customer refresh failed:", error);
@@ -1619,15 +1633,21 @@ function handleModifierConfirm({ item, modifierSummary, itemNote, paidModifiers 
 	}
 }
 
+let suppressAutoVoucherWatch = false;
+
 async function handleCustomerQrSuccess(data) {
 	if (!data || !data.customer) return;
 
-	// 1. Set Customer in Cart Store
-	await cartStore.setCustomer(data.customer);
-
-	// 2. Set Branch Address in Cart Store if resolved
-	if (data.branch) {
-		cartStore.setCustomerAddress(data.branch);
+	// Set Customer and lock scanned Branch atomically before opening any dialog
+	suppressAutoVoucherWatch = true;
+	try {
+		await cartStore.setCustomer(data.customer, {
+			branchAddress: data.branch || null,
+			branchTitle: data.branch_title || "",
+			lockBranch: Boolean(data.branch),
+		});
+	} finally {
+		suppressAutoVoucherWatch = false;
 	}
 
 	await customerDisplayStore.refreshCustomerFinancials(data.customer);
@@ -1635,10 +1655,10 @@ async function handleCustomerQrSuccess(data) {
 
 	const voucherBal = Number(data.voucher_balance ?? 0);
 	const hasBranchVouchers = Boolean(data.has_branch_vouchers);
+	voucherBalance.value = voucherBal;
 
-	// 3. Smart routing: Vouchers vs Credit / Gas Mode
+	// Smart routing: Vouchers vs Credit / Gas Mode
 	if (voucherBal > 0 || hasBranchVouchers) {
-		voucherBalance.value = voucherBal;
 		showVoucherRedeem.value = true;
 	} else if (posSettingsStore.enableGasMode) {
 		// Gas Mode active: route to Sales Order (Credit)
@@ -1676,6 +1696,7 @@ async function handleRawQrScanned(rawText) {
 // Prepaid voucher balance for the currently selected customer (header badge + alert)
 const voucherBalance = ref(0);
 async function refreshVoucherBalance(announce = false) {
+	if (suppressAutoVoucherWatch) return;
 	const customerId = cartStore.customer?.name || cartStore.customer;
 	if (!customerId) {
 		voucherBalance.value = 0;
@@ -1685,6 +1706,7 @@ async function refreshVoucherBalance(announce = false) {
 		const res = await call("pos_next.api.voucher.get_voucher_balance", {
 			customer: customerId,
 			pos_profile: shiftStore.profileName,
+			branch: cartStore.customerAddress || undefined,
 		});
 		const bal = Number((res && (res.message ?? res))?.balance ?? 0);
 		voucherBalance.value = bal;
@@ -3554,11 +3576,9 @@ function handleViewInvoice(invoice) {
 // reflects both, so the button only shows when the branch is configured.
 function handleOpenCashDisbursement() {
 	if (!profilePrintOptions.value.allowCashExpense) {
-		window.frappe?.msgprint?.({
-			title: __("Missing Disbursement Account"),
-			message: __("Please enable cash expense and set an expense account in the POS Profile first."),
-			indicator: "orange",
-		});
+		showWarning(
+			__("Please enable cash expense and set an expense account in the POS Profile first.")
+		);
 		return;
 	}
 	showCashDisbursement.value = true;

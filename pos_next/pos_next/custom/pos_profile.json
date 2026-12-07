@@ -1117,7 +1117,7 @@
    "is_virtual": 0,
    "label": "Default Expense Account",
    "length": 0,
-   "link_filters": null,
+   "link_filters": "[[\"Account\",\"is_group\",\"=\",0],[\"Account\",\"disabled\",\"=\",0],[\"Account\",\"account_type\",\"not in\",[\"Receivable\",\"Payable\"]]]",
    "mandatory_depends_on": null,
    "module": "POS Next",
    "name": "POS Profile-mu_cash_expense_account",

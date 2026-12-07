@@ -62,29 +62,47 @@ def _get_disbursement_settings(pos_profile):
 def _get_cash_mode(pos_profile):
     """Return the profile's trusted cash Mode of Payment.
 
-    Prefer the explicit POSNext field. If it is empty, choose the first payment
-    method on the profile whose ERPNext Mode of Payment type is ``Cash``.
-    Never fall back to a hard-coded mode name that is not configured on profile.
+    Prefer `posa_cash_mode_of_payment` when enabled (and present on the profile),
+    otherwise pick the first enabled Cash payment method on the POS Profile.
     """
     configured = frappe.db.get_value("POS Profile", pos_profile, "posa_cash_mode_of_payment")
-    if configured:
-        return configured
-
     payment_methods = frappe.get_all(
         "POS Payment Method",
         filters={"parent": pos_profile, "parenttype": "POS Profile"},
         fields=["mode_of_payment"],
         order_by="idx asc",
     )
-    for row in payment_methods:
+    profile_modes = [r.mode_of_payment for r in payment_methods if r.mode_of_payment]
+
+    if configured and configured in profile_modes:
+        if cint(frappe.db.get_value("Mode of Payment", configured, "enabled")):
+            return configured
+
+    for mode_name in profile_modes:
         mode = frappe.db.get_value(
             "Mode of Payment",
-            row.mode_of_payment,
+            mode_name,
             ["enabled", "type"],
             as_dict=True,
         )
         if mode and cint(mode.enabled) and mode.type == "Cash":
-            return row.mode_of_payment
+            return mode_name
+
+    if configured and cint(frappe.db.get_value("Mode of Payment", configured, "enabled")):
+        return configured
+
+    # Fallback: check if any enabled profile payment method maps to a Cash GL account
+    company = frappe.db.get_value("POS Profile", pos_profile, "company")
+    for mode_name in profile_modes:
+        if not cint(frappe.db.get_value("Mode of Payment", mode_name, "enabled")):
+            continue
+        acct = frappe.db.get_value(
+            "Mode of Payment Account",
+            {"parent": mode_name, "company": company},
+            "default_account",
+        )
+        if acct and frappe.db.get_value("Account", acct, "account_type") == "Cash":
+            return mode_name
 
     frappe.throw(
         _("No enabled Cash Mode of Payment is configured for this POS Profile."),
@@ -95,24 +113,62 @@ def _get_cash_mode(pos_profile):
 def _get_cash_account(pos_profile, company):
     """Return and validate the Cash GL account used by the current POS Profile."""
     cash_mode = _get_cash_mode(pos_profile)
-    details = resolve_pos_payment_account(
-        pos_profile,
-        cash_mode,
-        company=company,
-        allow_wallet=False,
-        required_mode_type="Cash",
-        required_account_types={"Cash"},
+    in_profile_methods = frappe.db.exists(
+        "POS Payment Method",
+        {"parent": pos_profile, "parenttype": "POS Profile", "mode_of_payment": cash_mode},
     )
-    return details.account, cash_mode
+    if in_profile_methods:
+        details = resolve_pos_payment_account(
+            pos_profile,
+            cash_mode,
+            company=company,
+            allow_wallet=False,
+            required_mode_type=None,
+            required_account_types={"Cash", "Bank", "", None},
+        )
+        return details.account, cash_mode
+
+    # Explicitly configured posa_cash_mode_of_payment outside the payments table
+    account_name = frappe.db.get_value(
+        "Mode of Payment Account",
+        {"parent": cash_mode, "company": company},
+        "default_account",
+    )
+    if not account_name:
+        frappe.throw(
+            _("Mode of Payment {0} has no account configured for company {1}.").format(
+                cash_mode, company
+            ),
+            frappe.ValidationError,
+        )
+    acct = frappe.db.get_value(
+        "Account",
+        account_name,
+        ["name", "company", "is_group", "disabled", "account_type"],
+        as_dict=True,
+    )
+    if (
+        not acct
+        or acct.company != company
+        or cint(acct.is_group)
+        or cint(acct.disabled)
+        or acct.account_type in {"Receivable", "Payable"}
+    ):
+        frappe.throw(
+            _("The account configured for Mode of Payment {0} is invalid for company {1}.").format(
+                cash_mode, company
+            ),
+            frappe.ValidationError,
+        )
+    return acct.name, cash_mode
 
 
 def _validate_disbursement_account(account_name, company, cash_account=None):
     """Validate the server-configured debit account for a cash disbursement.
 
     The dialog does not collect Party details, so Receivable/Payable accounts are
-    deliberately rejected. Cash/Bank accounts are also rejected as debit targets
-    to keep this feature a true expense/advance disbursement instead of an
-    unrestricted cash-transfer mechanism.
+    rejected. Active leaf Expense, Asset (e.g. Petty Cash / Custody), or Liability
+    accounts in the same company (other than the drawer's own cash account) are allowed.
     """
     account = frappe.db.get_value(
         "Account",
@@ -127,7 +183,7 @@ def _validate_disbursement_account(account_name, company, cash_account=None):
         or cint(account.disabled)
     ):
         frappe.throw(
-            _("Invalid cash disbursement account for this company."),
+            _("Invalid cash disbursement account for this company (must be an active non-group account)."),
             frappe.PermissionError,
         )
 
@@ -137,15 +193,15 @@ def _validate_disbursement_account(account_name, company, cash_account=None):
             frappe.ValidationError,
         )
 
-    if account.root_type not in {"Asset", "Expense"}:
+    if account.root_type not in {"Asset", "Expense", "Liability"}:
         frappe.throw(
-            _("Cash Disbursement Account must be an Asset or Expense account."),
+            _("Cash Disbursement Account must be an Expense, Asset, or Liability account."),
             frappe.ValidationError,
         )
 
-    if account.account_type in {"Receivable", "Payable", "Cash", "Bank"}:
+    if account.account_type in {"Receivable", "Payable"}:
         frappe.throw(
-            _("Cash Disbursement Account cannot be a Receivable, Payable, Cash, or Bank account."),
+            _("Cash Disbursement Account cannot be a Receivable or Payable account because it requires a Party."),
             frappe.ValidationError,
         )
 
@@ -405,9 +461,22 @@ def create_cash_disbursement(
             )
         otp.verify("cash_disbursement", otp_ref, otp_code)
 
-    # Resolve cost center from Company. ERPNext will enforce any additional
-    # accounting-dimension requirements during Journal Entry validation.
-    cost_center = frappe.get_cached_value("Company", company, "cost_center")
+    # Resolve cost center and accounting dimensions from POS Profile (falling back to Company)
+    profile_doc = frappe.get_cached_doc("POS Profile", pos_profile)
+    cost_center = profile_doc.get("cost_center") or frappe.get_cached_value("Company", company, "cost_center")
+
+    dimension_values = {}
+    try:
+        from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
+            get_accounting_dimensions,
+        )
+        for dim_field in get_accounting_dimensions() or []:
+            val = profile_doc.get(dim_field)
+            if val:
+                dimension_values[dim_field] = val
+    except Exception:
+        if hasattr(profile_doc, "branch") and profile_doc.get("branch"):
+            dimension_values["branch"] = profile_doc.get("branch")
 
     je = frappe.new_doc("Journal Entry")
     je.voucher_type = "Cash Entry"
@@ -417,35 +486,39 @@ def create_cash_disbursement(
     je.cheque_no = shift_name
     je.cheque_date = nowdate()
 
-    je.append(
-        "accounts",
-        {
-            "account": debit_account,
-            "debit_in_account_currency": amount,
-            "credit_in_account_currency": 0,
-            "cost_center": cost_center,
-            "user_remark": reason,
-        },
-    )
-    je.append(
-        "accounts",
-        {
-            "account": cash_account,
-            "debit_in_account_currency": 0,
-            "credit_in_account_currency": amount,
-            "cost_center": cost_center,
-            "user_remark": reason,
-        },
-    )
+    debit_row = {
+        "account": debit_account,
+        "debit_in_account_currency": amount,
+        "credit_in_account_currency": 0,
+        "cost_center": cost_center,
+        "user_remark": reason,
+    }
+    debit_row.update(dimension_values)
+    je.append("accounts", debit_row)
+
+    credit_row = {
+        "account": cash_account,
+        "debit_in_account_currency": 0,
+        "credit_in_account_currency": amount,
+        "cost_center": cost_center,
+        "user_remark": reason,
+    }
+    credit_row.update(dimension_values)
+    je.append("accounts", credit_row)
 
     try:
-        # Cashiers may not have broad Journal Entry Desk rights. The bypass is
-        # bounded by the authenticated open-shift/profile/company checks above.
+        # Note: Document.insert(ignore_permissions=True) resets self.flags.ignore_permissions
+        # to False before returning in Frappe v15, so re-assert ignore_permissions before submit()
+        # and enable ignore_account_permission for restricted cashier roles.
+        prev_ignore_acct = getattr(frappe.flags, "ignore_account_permission", False)
+        frappe.flags.ignore_account_permission = True
         je.flags.ignore_permissions = True
         try:
             je.insert(ignore_permissions=True)
+            je.flags.ignore_permissions = True
             je.submit()
         finally:
+            frappe.flags.ignore_account_permission = prev_ignore_acct
             je.flags.ignore_permissions = False
     except frappe.exceptions.ValidationError as e:
         err_msg = str(e).lower()
@@ -537,10 +610,13 @@ def cancel_disbursement(journal_entry_name):
             frappe.PermissionError,
         )
 
+    prev_ignore_acct = getattr(frappe.flags, "ignore_account_permission", False)
+    frappe.flags.ignore_account_permission = True
     je.flags.ignore_permissions = True
     try:
         je.cancel()
     finally:
+        frappe.flags.ignore_account_permission = prev_ignore_acct
         je.flags.ignore_permissions = False
     return {"status": "cancelled", "name": journal_entry_name}
 
@@ -569,13 +645,13 @@ def get_disbursement_accounts(company=None, pos_profile=None):
         return []
 
     rows = frappe.get_all(
-        "POS Settings",
+        "POS Profile",
         filters={
-            "pos_profile": ["in", profiles],
-            "enabled": 1,
-            "allow_cash_disbursement": 1,
+            "name": ["in", profiles],
+            "disabled": 0,
+            "mu_allow_cash_expense": 1,
         },
-        fields=["pos_profile", "cash_disbursement_account"],
+        fields=["name as pos_profile", "mu_cash_expense_account as cash_disbursement_account"],
     )
 
     result = []
@@ -592,9 +668,9 @@ def get_disbursement_accounts(company=None, pos_profile=None):
         )
         if not account or account.company != company or cint(account.is_group) or cint(account.disabled):
             continue
-        if account.root_type not in {"Asset", "Expense"}:
+        if account.root_type not in {"Asset", "Expense", "Liability"}:
             continue
-        if account.account_type in {"Receivable", "Payable", "Cash", "Bank"}:
+        if account.account_type in {"Receivable", "Payable"}:
             continue
         seen.add(account.name)
         result.append(

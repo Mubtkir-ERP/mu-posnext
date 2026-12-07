@@ -25,6 +25,8 @@ export function useInvoice() {
 	const customer = ref(null)
 	const customerAddress = ref(null)
 	const customerBranches = ref([])
+	const customerBranchTitle = ref("")
+	const isBranchLockedByQr = ref(false)
 	const payments = ref([])
 	const salesTeam = ref([]) // Sales team for Sales Invoice
 	const posProfile = ref(null)
@@ -1119,6 +1121,10 @@ export function useInvoice() {
 	async function setDefaultCustomer() {
 		// Reset to null first
 		customer.value = null
+		customerAddress.value = null
+		customerBranches.value = []
+		customerBranchTitle.value = ""
+		isBranchLockedByQr.value = false
 
 		// Only fetch default customer if we have a POS Profile
 		if (!posProfile.value) {
@@ -1256,6 +1262,8 @@ export function useInvoice() {
 		customer,
 		customerAddress,
 		customerBranches,
+		customerBranchTitle,
+		isBranchLockedByQr,
 		payments,
 		salesTeam,
 		posProfile,

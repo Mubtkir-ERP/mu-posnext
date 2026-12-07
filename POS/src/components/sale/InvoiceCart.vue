@@ -86,12 +86,21 @@
 									<p v-if="customer.mobile_no" class="text-[10px] text-gray-500 truncate leading-tight">
 										{{ customer.mobile_no }}
 									</p>
+									<div
+										v-if="branchLocked && (customerBranchTitle || customerAddress)"
+										class="mt-0.5 inline-flex items-center gap-1 rounded-md bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 max-w-full"
+										:title="__('Branch locked via QR scan')"
+									>
+										<span class="truncate">🏢 {{ customerBranchTitle || customerAddress }}</span>
+										<span aria-hidden="true">🔒</span>
+									</div>
 								</div>
 							</div>
 
 							<!-- Action Buttons -->
 							<div class="flex items-center gap-0.5 flex-shrink-0" @click.stop>
 								<button
+									v-if="!branchLocked"
 									type="button"
 									@click.stop="$emit('edit-customer', customer)"
 									class="w-7 h-7 flex items-center justify-center text-blue-500 hover:bg-blue-50 active:bg-blue-100 rounded-lg transition-colors touch-manipulation"
@@ -171,6 +180,27 @@
 								</button>
 							</div>
 						</div>
+					</div>
+
+					<!-- Manual Branch Selector (only when NOT locked by QR scan and customer has multiple branches) -->
+					<div
+						v-if="!branchLocked && customerBranches && customerBranches.length > 1"
+						class="mt-1.5 flex items-center gap-1.5 bg-blue-50/70 border border-blue-200 rounded-lg px-2 py-1"
+					>
+						<span class="text-[10px] font-semibold text-blue-800 flex-shrink-0">🏢 {{ __("Branch") }}:</span>
+						<select
+							:value="customerAddress || ''"
+							@change="$emit('update:customer-address', $event.target.value)"
+							class="flex-1 min-w-0 text-[11px] font-semibold bg-white border border-blue-200 rounded px-1.5 py-0.5 text-gray-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
+						>
+							<option
+								v-for="b in customerBranches"
+								:key="b.address_name"
+								:value="b.address_name"
+							>
+								{{ b.branch_title }}{{ b.phone ? ` - ${b.phone}` : "" }}
+							</option>
+						</select>
 					</div>
 
 				</div>
@@ -1392,6 +1422,10 @@ const props = defineProps({
 		default: () => [],
 	},
 	customer: Object,
+	customerAddress: { type: String, default: "" },
+	customerBranches: { type: Array, default: () => [] },
+	customerBranchTitle: { type: String, default: "" },
+	branchLocked: { type: Boolean, default: false },
 	subtotal: {
 		type: Number,
 		default: 0,
@@ -1452,6 +1486,7 @@ const emit = defineEmits([
 	"show-return", // () - Open return invoice dialog
 	"close-shift", // () - Close current shift
 	"update:order-type", // (orderType) - Switch between Dine-In and Takeaway
+	"update:customer-address", // (addressName) - Change selected customer branch when unlocked
 	// "create-sales-order", // () - Create Sales Order // Removed as per instruction
 ]);
 
