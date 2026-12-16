@@ -53,6 +53,94 @@ class POSSettings(Document):
 				)
 
 		self.validate_wallet_loyalty_settings()
+		self.validate_synced_pos_profiles()
+
+	def validate_synced_pos_profiles(self):
+		"""Ensure a POS Settings record does not list its own POS Profile as a sync target."""
+		for row in self.get("synced_pos_profiles") or []:
+			if row.pos_profile == self.pos_profile:
+				frappe.throw(
+					_("Cannot sync POS Settings to its own POS Profile ({0}).").format(self.pos_profile)
+				)
+
+	def on_update(self):
+		"""Propagate settings to all linked target POS Profiles when saved."""
+		if getattr(self.flags, "from_pos_settings_sync", False):
+			return
+
+		target_profiles = []
+		seen = set()
+		for row in self.get("synced_pos_profiles") or []:
+			profile = row.pos_profile
+			if profile and profile != self.pos_profile and profile not in seen:
+				seen.add(profile)
+				target_profiles.append(profile)
+
+		if not target_profiles:
+			return
+
+		self._sync_to_target_profiles(target_profiles)
+
+	def _sync_to_target_profiles(self, target_profiles):
+		"""Copy scalar and child-table settings from this master record to target profiles."""
+		excluded_fields = {"pos_profile", "synced_pos_profiles", "allow_negative_stock"}
+		layout_fieldtypes = {"Section Break", "Column Break", "Tab Break", "HTML", "Button", "Heading"}
+		child_meta_keys = {"name", "owner", "creation", "modified", "modified_by", "parent", "parentfield", "parenttype", "idx", "docstatus", "doctype"}
+
+		scalar_fields = []
+		table_fields = []
+		for df in self.meta.fields:
+			if df.fieldname in excluded_fields or df.fieldtype in layout_fieldtypes:
+				continue
+			if df.fieldtype in ("Table", "Table MultiSelect"):
+				table_fields.append(df.fieldname)
+			else:
+				scalar_fields.append(df.fieldname)
+
+		synced_count = 0
+		failed_profiles = []
+		for target_profile in target_profiles:
+			try:
+				existing_name = frappe.db.exists("POS Settings", {"pos_profile": target_profile})
+				if existing_name:
+					target_doc = frappe.get_doc("POS Settings", existing_name)
+				else:
+					target_doc = frappe.new_doc("POS Settings")
+					target_doc.pos_profile = target_profile
+
+				for fieldname in scalar_fields:
+					target_doc.set(fieldname, self.get(fieldname))
+
+				for table_field in table_fields:
+					target_doc.set(table_field, [])
+					for row in self.get(table_field) or []:
+						row_data = {
+							k: v for k, v in row.as_dict().items() if k not in child_meta_keys
+						}
+						target_doc.append(table_field, row_data)
+
+				target_doc.flags.from_pos_settings_sync = True
+				target_doc.save(ignore_permissions=True)
+				synced_count += 1
+			except Exception as exc:
+				frappe.log_error(
+					title=f"POS Settings Sync Failed ({self.pos_profile} -> {target_profile})",
+					message=frappe.get_traceback(),
+				)
+				failed_profiles.append(f"{target_profile}: {exc}")
+
+		if synced_count:
+			frappe.msgprint(
+				_("Synced POS Settings to {0} profile(s).").format(synced_count),
+				indicator="green",
+				alert=True,
+			)
+		if failed_profiles:
+			frappe.msgprint(
+				_("Failed to sync POS Settings to: {0}").format("; ".join(failed_profiles)),
+				title=_("Sync Warning"),
+				indicator="orange",
+			)
 
 	def validate_wallet_loyalty_settings(self):
 		"""Validate wallet/loyalty configuration against the POS Profile company."""

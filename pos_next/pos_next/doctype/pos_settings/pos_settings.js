@@ -11,6 +11,18 @@ frappe.ui.form.on("POS Settings", {
 			return { filters: { is_group: 0 } };
 		});
 
+		// Exclude the current POS Profile from the sync targets dropdown.
+		frm.set_query("synced_pos_profiles", function () {
+			if (!frm.doc.pos_profile) {
+				return {};
+			}
+			return {
+				filters: {
+					name: ["!=", frm.doc.pos_profile],
+				},
+			};
+		});
+
 		// Set query for loyalty program filtered by POS Profile company
 		frm.set_query("default_loyalty_program", function () {
 			if (!frm.doc.__company) {

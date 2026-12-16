@@ -9,10 +9,13 @@
   "enabled",
   "column_break_top_2",
   "allowed_locales",
+  "section_break_sync",
+  "synced_pos_profiles",
   "section_break_operations",
   "allow_credit_sale",
   "allow_customer_credit_payment",
   "allow_return",
+  "return_validity_days",
   "allow_partial_payment",
   "use_exact_amount",
   "enable_sales_persons",
@@ -30,22 +33,17 @@
   "allow_delete_offline_invoice",
   "allow_change_posting_date",
   "mu_hide_delivery_date",
-  "mu_hide_customer_debt",
   "mu_enable_order_status",
   "allow_customer_qr_scan",
   "section_break_display",
   "default_card_view",
   "display_item_code",
   "show_variants_as_items",
-  "display_discount_percentage",
   "section_break_display_col_2",
-  "display_discount_amount",
-  "hide_expected_amount",
   "use_limit_search",
-  "section_break_display_col_3",
   "search_limit",
+  "section_break_display_col_3",
   "hide_unavailable_items",
-  "return_validity_days",
   "section_break_customer",
   "default_customer_group",
   "allow_duplicate_customer_names",
@@ -53,38 +51,46 @@
   "fetch_coupon",
   "section_break_customer_col_3",
   "show_customer_balance",
+  "section_break_customer_col_4",
+  "mu_hide_customer_debt",
   "section_break_pricing",
   "decimal_precision",
-  "section_break_pricing_col_2",
   "tax_inclusive",
+  "section_break_pricing_col_2",
+  "display_discount_percentage",
+  "display_discount_amount",
   "section_break_pricing_col_3",
+  "hide_expected_amount",
   "section_break_printing",
   "allow_print_last_invoice",
-  "allow_print_draft_invoices",
   "section_break_printing_col_2",
-  "silent_print",
+  "allow_print_draft_invoices",
   "section_break_printing_col_3",
+  "silent_print",
+  "section_break_printing_col_4",
   "print_receipt_on_order_complete",
   "section_break_special_apps",
   "mu_enable_gas_mode",
+  "mu_enable_whatsapp_digital_receipt",
   "section_break_special_apps_col_2",
   "mu_enable_restaurant_mode",
   "section_break_special_apps_col_3",
   "mu_voucher_enabled",
-  "mu_enable_whatsapp_digital_receipt",
   "section_break_voucher_system",
   "mu_delivery_otp_enabled",
   "mu_voucher_whatsapp_enabled",
-  "mu_voucher_otp_enabled",
   "section_break_voucher_system_col_2",
+  "mu_voucher_otp_enabled",
+  "mu_hide_delivery_prices",
+  "section_break_voucher_system_col_3",
   "mu_voucher_low_balance_threshold",
   "mu_voucher_expiry_reminder_days",
-  "mu_hide_delivery_prices",
   "section_break_restaurant_settings",
   "mu_restaurant_allow_order_type",
   "mu_restaurant_allow_modifiers",
   "section_break_restaurant_settings_col_2",
   "mu_restaurant_allow_kitchen_printers",
+  "section_break_restaurant_settings_col_3",
   "mu_restaurant_order_number_start",
   "section_break_wallet",
   "enable_loyalty_program",
@@ -130,7 +136,6 @@
   },
   {
    "default": "1",
-   "description": "Enable custom POS settings for this profile",
    "fieldname": "enabled",
    "fieldtype": "Check",
    "label": "Enabled"
@@ -147,6 +152,19 @@
    "options": "POS Allowed Locale"
   },
   {
+   "collapsible": 0,
+   "fieldname": "section_break_sync",
+   "fieldtype": "Section Break",
+   "label": "Sync to Other Profiles"
+  },
+  {
+   "description": "Automatically copy these settings to the selected POS Profiles whenever this document is saved.",
+   "fieldname": "synced_pos_profiles",
+   "fieldtype": "Table MultiSelect",
+   "label": "Sync to POS Profiles",
+   "options": "POS Settings Profile"
+  },
+  {
    "collapsible": 1,
    "fieldname": "section_break_operations",
    "fieldtype": "Section Break",
@@ -154,28 +172,24 @@
   },
   {
    "default": "0",
-   "description": "Allow customers to buy on credit (negative balance/debt)",
    "fieldname": "allow_credit_sale",
    "fieldtype": "Check",
    "label": "Allow Credit Sale"
   },
   {
    "default": "0",
-   "description": "Allow customers to use their positive credit balance (from returns/overpayments) as payment",
    "fieldname": "allow_customer_credit_payment",
    "fieldtype": "Check",
    "label": "Allow Customer Credit Payment"
   },
   {
    "default": "0",
-   "description": "Enable product returns",
    "fieldname": "allow_return",
    "fieldtype": "Check",
    "label": "Allow Return"
   },
   {
    "default": "0",
-   "description": "Enable partial payment for invoices",
    "fieldname": "allow_partial_payment",
    "fieldtype": "Check",
    "label": "Allow Partial Payment",
@@ -198,7 +212,6 @@
   },
   {
    "default": "0",
-   "description": "Show quantity input field",
    "fieldname": "input_qty",
    "fieldtype": "Check",
    "label": "Use QTY Input"
@@ -209,14 +222,12 @@
   },
   {
    "default": "0",
-   "description": "Enable sales order creation",
    "fieldname": "allow_sales_order",
    "fieldtype": "Check",
    "label": "Allow Create Sales Order"
   },
   {
    "default": "0",
-   "description": "Select from existing sales orders",
    "fieldname": "allow_select_sales_order",
    "fieldtype": "Check",
    "label": "Allow Select Sales Order"
@@ -237,7 +248,6 @@
   },
   {
    "default": "0",
-   "description": "Process returns without invoice reference",
    "fieldname": "allow_return_without_invoice",
    "fieldtype": "Check",
    "label": "Allow Return Without Invoice"
@@ -250,7 +260,6 @@
   },
   {
    "default": "0",
-   "description": "Accept customer purchase orders",
    "fieldname": "allow_customer_purchase_order",
    "fieldtype": "Check",
    "label": "Allow Customer Purchase Order"
@@ -261,49 +270,42 @@
   },
   {
    "default": "0",
-   "description": "Allow deletion of draft (unsubmitted) invoices during shift closing",
    "fieldname": "allow_delete_draft_invoices",
    "fieldtype": "Check",
    "label": "Allow Delete Draft Invoices"
   },
   {
    "default": "0",
-   "description": "Delete offline saved invoices",
    "fieldname": "allow_delete_offline_invoice",
    "fieldtype": "Check",
    "label": "Allow Delete Offline Invoice"
   },
   {
    "default": "0",
-   "description": "Modify invoice posting date",
    "fieldname": "allow_change_posting_date",
    "fieldtype": "Check",
    "label": "Allow Change Posting Date"
   },
   {
    "default": "0",
-   "description": "Hide Delivery Date field in the checkout dialog",
    "fieldname": "mu_hide_delivery_date",
    "fieldtype": "Check",
    "label": "Hide Delivery Date"
   },
   {
    "default": "0",
-   "description": "Hide Customer Debt / Outstanding Balance in the checkout dialog",
    "fieldname": "mu_hide_customer_debt",
    "fieldtype": "Check",
    "label": "Hide Customer Debt"
   },
   {
    "default": "1",
-   "description": "Show the order-status selector on invoice cards",
    "fieldname": "mu_enable_order_status",
    "fieldtype": "Check",
    "label": "Enable Order Status"
   },
   {
    "default": "1",
-   "description": "Show the Customer QR Scan button in the POS cart",
    "fieldname": "allow_customer_qr_scan",
    "fieldtype": "Check",
    "label": "Allow Customer QR Scan"
@@ -316,14 +318,12 @@
   },
   {
    "default": "0",
-   "description": "Show items in card view by default",
    "fieldname": "default_card_view",
    "fieldtype": "Check",
    "label": "Default Card View"
   },
   {
    "default": "0",
-   "description": "Show item codes in the UI",
    "fieldname": "display_item_code",
    "fieldtype": "Check",
    "label": "Display Item Code"
@@ -337,7 +337,6 @@
   },
   {
    "default": "0",
-   "description": "Show discount as percentage",
    "fieldname": "display_discount_percentage",
    "fieldtype": "Check",
    "label": "Display Discount %"
@@ -348,21 +347,18 @@
   },
   {
    "default": "0",
-   "description": "Show discount value",
    "fieldname": "display_discount_amount",
    "fieldtype": "Check",
    "label": "Display Discount Amount"
   },
   {
    "default": "0",
-   "description": "Hide expected cash amount in closing",
    "fieldname": "hide_expected_amount",
    "fieldtype": "Check",
    "label": "Hide Expected Amount"
   },
   {
    "default": "0",
-   "description": "Limit search results for performance",
    "fieldname": "use_limit_search",
    "fieldtype": "Check",
    "label": "Use Limit Search"
@@ -373,14 +369,12 @@
   },
   {
    "default": "1000",
-   "description": "Maximum number of search results",
    "fieldname": "search_limit",
    "fieldtype": "Int",
    "label": "Search Limit Number"
   },
   {
    "default": "0",
-   "description": "Hide items with no available stock in the selected warehouse",
    "fieldname": "hide_unavailable_items",
    "fieldtype": "Check",
    "label": "Hide Unavailable Items"
@@ -409,7 +403,6 @@
   },
   {
    "default": "0",
-   "description": "Permit duplicate customer names",
    "fieldname": "allow_duplicate_customer_names",
    "fieldtype": "Check",
    "label": "Allow Duplicate Customer Names"
@@ -420,7 +413,6 @@
   },
   {
    "default": "0",
-   "description": "Automatically apply eligible coupons",
    "fieldname": "fetch_coupon",
    "fieldtype": "Check",
    "label": "Auto Fetch Coupon Gifts"
@@ -431,10 +423,13 @@
   },
   {
    "default": "0",
-   "description": "Display customer balance on screen",
    "fieldname": "show_customer_balance",
    "fieldtype": "Check",
    "label": "Show Customer Balance"
+  },
+  {
+   "fieldname": "section_break_customer_col_4",
+   "fieldtype": "Column Break"
   },
   {
    "collapsible": 1,
@@ -444,7 +439,6 @@
   },
   {
    "default": "2",
-   "description": "Number of decimal places for amounts",
    "fieldname": "decimal_precision",
    "fieldtype": "Select",
    "label": "Decimal Precision",
@@ -473,14 +467,12 @@
   },
   {
    "default": "0",
-   "description": "Reprint the last invoice",
    "fieldname": "allow_print_last_invoice",
    "fieldtype": "Check",
    "label": "Allow Print Last Invoice"
   },
   {
    "default": "0",
-   "description": "Print invoices before submission",
    "fieldname": "allow_print_draft_invoices",
    "fieldtype": "Check",
    "label": "Allow Print Draft Invoices"
@@ -491,7 +483,6 @@
   },
   {
    "default": "0",
-   "description": "Print without dialog",
    "fieldname": "silent_print",
    "fieldtype": "Check",
    "label": "Enable Silent Print"
@@ -501,8 +492,11 @@
    "fieldtype": "Column Break"
   },
   {
+   "fieldname": "section_break_printing_col_4",
+   "fieldtype": "Column Break"
+  },
+  {
    "default": "0",
-   "description": "Automatically print the receipt when the order is completed",
    "fieldname": "print_receipt_on_order_complete",
    "fieldtype": "Check",
    "label": "Print Receipt on Order Completion"
@@ -537,14 +531,12 @@
   },
   {
    "default": "0",
-   "description": "Allow selling and redeeming prepaid voucher packages for this POS profile.",
    "fieldname": "mu_voucher_enabled",
    "fieldtype": "Check",
    "label": "Enable Voucher System"
   },
   {
    "default": "0",
-   "description": "Allow cashiers to send the invoice PDF via WhatsApp from the payment screen and skip paper printing.",
    "fieldname": "mu_enable_whatsapp_digital_receipt",
    "fieldtype": "Check",
    "label": "Send Invoice via WhatsApp (Skip Print)"
@@ -558,27 +550,28 @@
   },
   {
    "default": "0",
-   "description": "Send a WhatsApp OTP verification code to the customer before creating a Delivery / Sales Order.",
    "fieldname": "mu_delivery_otp_enabled",
    "fieldtype": "Check",
    "label": "Require Customer OTP for Delivery Order"
   },
   {
    "default": "1",
-   "description": "Send WhatsApp notifications to customers on voucher purchase, redemption, and low balance.",
    "fieldname": "mu_voucher_whatsapp_enabled",
    "fieldtype": "Check",
    "label": "Send Voucher WhatsApp Notifications"
   },
   {
    "default": "0",
-   "description": "Require a WhatsApp OTP verification code from the customer before redeeming vouchers.",
    "fieldname": "mu_voucher_otp_enabled",
    "fieldtype": "Check",
    "label": "Require Customer OTP for Voucher Redemption"
   },
   {
    "fieldname": "section_break_voucher_system_col_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "section_break_voucher_system_col_3",
    "fieldtype": "Column Break"
   },
   {
@@ -599,7 +592,6 @@
   },
   {
    "default": "0",
-   "description": "Hide item prices and totals from the employee when creating Delivery / Sales Orders.",
    "fieldname": "mu_hide_delivery_prices",
    "fieldtype": "Check",
    "label": "Hide Prices in Delivery Order"
@@ -613,14 +605,12 @@
   },
   {
    "default": "1",
-   "description": "Allow selecting Order Type (Dine-In / Takeaway) in POS.",
    "fieldname": "mu_restaurant_allow_order_type",
    "fieldtype": "Check",
    "label": "Allow Order Type"
   },
   {
    "default": "1",
-   "description": "Allow paid and free item modifiers in POS.",
    "fieldname": "mu_restaurant_allow_modifiers",
    "fieldtype": "Check",
    "label": "Allow Item Modifiers"
@@ -630,8 +620,11 @@
    "fieldtype": "Column Break"
   },
   {
+   "fieldname": "section_break_restaurant_settings_col_3",
+   "fieldtype": "Column Break"
+  },
+  {
    "default": "1",
-   "description": "Allow routing kitchen tickets to configured kitchen printers.",
    "fieldname": "mu_restaurant_allow_kitchen_printers",
    "fieldtype": "Check",
    "label": "Allow Kitchen Printers"
@@ -650,14 +643,12 @@
   },
   {
    "default": "0",
-   "description": "Enable loyalty program features for this POS profile",
    "fieldname": "enable_loyalty_program",
    "fieldtype": "Check",
    "label": "Enable Loyalty Program"
   },
   {
    "depends_on": "enable_loyalty_program",
-   "description": "Loyalty program for this POS profile",
    "fieldname": "default_loyalty_program",
    "fieldtype": "Link",
    "label": "Loyalty Program",
@@ -670,7 +661,6 @@
   },
   {
    "depends_on": "enable_loyalty_program",
-   "description": "Receivable account for customer wallets",
    "fieldname": "wallet_account",
    "fieldtype": "Link",
    "label": "Wallet Account",
@@ -719,7 +709,6 @@
   },
   {
    "default": "0",
-   "description": "Enable delivery fee calculation",
    "fieldname": "use_delivery_charges",
    "fieldtype": "Check",
    "label": "Use Delivery Charges"
@@ -730,7 +719,6 @@
   },
   {
    "default": "0",
-   "description": "Automatically calculate delivery fee",
    "fieldname": "auto_set_delivery_charges",
    "fieldtype": "Check",
    "label": "Auto Set Delivery Charges"
@@ -759,7 +747,6 @@
   {
    "default": "5",
    "depends_on": "enable_session_lock",
-   "description": "Minutes of inactivity before the session is locked",
    "fieldname": "session_lock_timeout",
    "fieldtype": "Int",
    "label": "Session Lock Timeout (minutes)"
@@ -770,7 +757,6 @@
   },
   {
    "default": "0",
-   "description": "Submit invoices in background",
    "fieldname": "allow_submissions_in_background_job",
    "fieldtype": "Check",
    "label": "Allow Submissions in Background Job"
@@ -795,7 +781,6 @@
   },
   {
    "default": "0",
-   "description": "Periodically sync stock quantities from the server in the background on cashier devices",
    "fieldname": "enable_auto_stock_sync",
    "fieldtype": "Check",
    "label": "Enable Automatic Stock Sync"

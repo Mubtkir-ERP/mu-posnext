@@ -43,9 +43,18 @@ def after_install():
 		raise
 
 
+def _cleanup_obsolete_pos_profile_layout_fields():
+	"""Remove deprecated layout Custom Fields replaced by the 3-column & merged-filter layout."""
+	for cf_name in ("POS Profile-mu_cfg_col_b", "POS Profile-mu_customer_section", "POS Profile-mu_print_col_2"):
+		if frappe.db.exists("Custom Field", cf_name):
+			frappe.delete_doc("Custom Field", cf_name, ignore_permissions=True, force=True)
+
+
 def after_migrate():
 	"""Hook that runs after bench migrate"""
 	try:
+		_cleanup_obsolete_pos_profile_layout_fields()
+
 		# Setup default print format
 		setup_default_print_format(quiet=True)
 
