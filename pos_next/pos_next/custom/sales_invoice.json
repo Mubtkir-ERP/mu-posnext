@@ -184,7 +184,7 @@
    "dt": "Sales Invoice",
    "fieldname": "mu_order_type",
    "fieldtype": "Select",
-   "hidden": 0,
+   "hidden": 1,
    "idx": 0,
    "insert_after": "mu_order_number",
    "is_system_generated": 0,

@@ -44,10 +44,23 @@ def after_install():
 
 
 def _cleanup_obsolete_pos_profile_layout_fields():
-	"""Remove deprecated layout Custom Fields replaced by the 3-column & merged-filter layout."""
-	for cf_name in ("POS Profile-mu_cfg_col_b", "POS Profile-mu_customer_section", "POS Profile-mu_print_col_2"):
+	"""Remove deprecated layout Custom Fields and unwanted Property Setters on POS Profile."""
+	for cf_name in ("POS Profile-mu_customer_section",):
 		if frappe.db.exists("Custom Field", cf_name):
 			frappe.delete_doc("Custom Field", cf_name, ignore_permissions=True, force=True)
+
+	for ps_name in (
+		"POS Profile-print_format-hidden",
+		"POS Profile-hide_unavailable_items-hidden",
+		"POS Profile-print_receipt_on_order_complete-hidden",
+		"POS Profile-column_break_21-hidden",
+		"POS Profile-country-insert_after",
+		"POS Profile-payments-insert_after",
+		"POS Profile-tc_name-insert_after",
+		"POS Profile-select_print_heading-insert_after",
+	):
+		if frappe.db.exists("Property Setter", ps_name):
+			frappe.delete_doc("Property Setter", ps_name, ignore_permissions=True, force=True)
 
 
 def after_migrate():
