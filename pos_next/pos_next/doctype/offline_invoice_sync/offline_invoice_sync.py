@@ -59,12 +59,16 @@ class OfflineInvoiceSync(Document):
             key = message.rsplit("for key '", 1)[-1].rstrip("'")
             key = key.strip("`").split(".")[-1]
 
-            if not (
+            # Only re-raise if a DB duplicate-key error (1062) came from a
+            # different key. Frappe's Python-level unique check raises
+            # UniqueValidationError without a DB cause (args == ()).
+            is_other_db_key = (
                 len(args) > 1
                 and args[0] == 1062
                 and "for key '" in message
-                and key == "offline_id"
-            ):
+                and key != "offline_id"
+            )
+            if is_other_db_key:
                 raise
 
             frappe.db.rollback(save_point=save_point)
