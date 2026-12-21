@@ -35,7 +35,7 @@ def apply_tax_inclusive(doc):
 	Args:
 		doc: Sales Invoice document
 	"""
-	if not doc.pos_profile:
+	if not doc.get("is_created_using_pos") or not doc.pos_profile:
 		return
 
 	from pos_next.api.constants import resolve_profile_tax_inclusive
