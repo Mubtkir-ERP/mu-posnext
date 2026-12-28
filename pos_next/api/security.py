@@ -151,11 +151,8 @@ def require_shift_access(
             _("The POS Opening Shift does not belong to the selected company."),
             frappe.PermissionError,
         )
-    if shift.user != user and not _is_privileged_pos_admin(user):
-        frappe.throw(
-            _("This POS Opening Shift belongs to another user."),
-            frappe.PermissionError,
-        )
+    # Any user authorized on the POS Profile (validated via require_pos_profile_access
+    # above) is allowed to view, switch to, and close open shifts for that profile.
 
     if require_open:
         if cint(shift.docstatus) != 1 or shift.status != "Open" or shift.pos_closing_shift:

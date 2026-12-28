@@ -5,8 +5,16 @@ import { computed, ref } from "vue"
 
 export const usePOSShiftStore = defineStore("posShift", () => {
 	// Use the existing shift composable
-	const { currentProfile, currentShift, hasOpenShift, checkOpeningShift } =
-		useShift()
+	const {
+		currentProfile,
+		currentShift,
+		hasOpenShift,
+		checkOpeningShift,
+		getAvailableShifts,
+		switchShift,
+	} = useShift()
+
+	const availableOpenShifts = computed(() => getAvailableShifts.data?.open_shifts || [])
 
 	// Additional shift state
 	const currentTime = ref("")
@@ -91,6 +99,27 @@ export const usePOSShiftStore = defineStore("posShift", () => {
 
 	async function checkShift() {
 		try {
+			// If user previously switched to a specific shift, try restoring it first
+			let savedShiftName = null
+			try {
+				const cached = JSON.parse(localStorage.getItem("pos_shift_data") || "null")
+				savedShiftName = cached?.pos_opening_shift?.name || null
+			} catch {
+				savedShiftName = null
+			}
+
+			if (savedShiftName) {
+				try {
+					await switchShift.submit({ opening_shift: savedShiftName })
+					if (hasOpenShift.value) {
+						return true
+					}
+				} catch {
+					// Saved shift may have been closed; fall back to own open shift check
+					localStorage.removeItem("pos_shift_data")
+				}
+			}
+
 			await checkOpeningShift.fetch()
 		} catch (error) {
 			console.warn(
@@ -101,6 +130,19 @@ export const usePOSShiftStore = defineStore("posShift", () => {
 		return hasOpenShift.value
 	}
 
+	async function fetchAvailableShifts() {
+		try {
+			return await getAvailableShifts.fetch()
+		} catch (error) {
+			console.warn("Failed to fetch available open shifts:", error)
+			return null
+		}
+	}
+
+	async function switchToShift(openingShiftName) {
+		return await switchShift.submit({ opening_shift: openingShiftName })
+	}
+
 	return {
 		// State
 		currentProfile,
@@ -109,6 +151,7 @@ export const usePOSShiftStore = defineStore("posShift", () => {
 		currentTime,
 		shiftDuration,
 		shiftTimerPaused,
+		availableOpenShifts,
 
 		// Computed
 		profileName,
@@ -127,5 +170,9 @@ export const usePOSShiftStore = defineStore("posShift", () => {
 		startTimers,
 		checkShift,
 		checkOpeningShift,
+		fetchAvailableShifts,
+		switchToShift,
+		getAvailableShifts,
+		switchShift,
 	}
 })

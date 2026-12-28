@@ -25,15 +25,13 @@ class TestPOSSecurity(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "belongs to company"):
             security.require_pos_profile_access("POS-A", company="Company B")
 
-    @patch("pos_next.api.security.frappe.throw", side_effect=_raise)
-    @patch("pos_next.api.security._is_privileged_pos_admin", return_value=False)
-    @patch("pos_next.api.security._require_authenticated", return_value="cashier@example.com")
+    @patch("pos_next.api.security._require_authenticated", return_value="supervisor@example.com")
     @patch("pos_next.api.security.require_pos_profile_access")
     @patch("pos_next.api.security.frappe.db.get_value")
-    def test_shift_owned_by_another_cashier_is_rejected(
-        self, mock_get_value, _mock_profile, _mock_auth, _mock_admin, _mock_throw
+    def test_shift_accessible_to_authorized_profile_user(
+        self, mock_get_value, _mock_profile, _mock_auth
     ):
-        mock_get_value.return_value = SimpleNamespace(
+        row = SimpleNamespace(
             name="SHIFT-1",
             user="other@example.com",
             pos_profile="POS-A",
@@ -43,8 +41,9 @@ class TestPOSSecurity(unittest.TestCase):
             pos_closing_shift=None,
             period_start_date="2026-10-05 10:00:00",
         )
-        with self.assertRaisesRegex(RuntimeError, "belongs to another user"):
-            security.require_shift_access("SHIFT-1")
+        mock_get_value.return_value = row
+        result = security.require_shift_access("SHIFT-1")
+        self.assertIs(result, row)
 
     @patch("pos_next.api.security._is_privileged_pos_admin", return_value=False)
     @patch("pos_next.api.security._require_authenticated", return_value="cashier@example.com")

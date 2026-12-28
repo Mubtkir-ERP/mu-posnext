@@ -29,8 +29,8 @@ export const useBootstrapStore = defineStore("bootstrap", () => {
 	 * Load all initial data in a single API call
 	 * @returns {Promise<Object|null>} Bootstrap data or null on error
 	 */
-	async function loadInitialData() {
-		if (loaded.value) {
+	async function loadInitialData(posOpeningShift = null, force = false) {
+		if (loaded.value && !force && !posOpeningShift) {
 			log.debug("Bootstrap data already loaded")
 			return data.value
 		}
@@ -54,7 +54,8 @@ export const useBootstrapStore = defineStore("bootstrap", () => {
 
 		try {
 			log.info("Loading bootstrap data...")
-			const result = await call("pos_next.api.bootstrap.get_initial_data", {})
+			const params = posOpeningShift ? { pos_opening_shift: posOpeningShift } : {}
+			const result = await call("pos_next.api.bootstrap.get_initial_data", params)
 
 			if (result?.success) {
 				data.value = result

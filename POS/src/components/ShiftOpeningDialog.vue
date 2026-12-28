@@ -8,14 +8,15 @@
             <label class="block text-sm font-medium text-gray-700 mb-2 text-start">
               {{ __('Select POS Profile') }}
             </label>
-            <div v-if="profilesResource.loading" class="text-center py-4">
+            <div v-if="availableShiftsResource.loading" class="text-center py-4">
               <div class="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
             </div>
-            <div v-else-if="profilesResource.data && profilesResource.data.length > 0" class="grid grid-cols-1 gap-3">
+            <div v-else-if="availableProfiles.length > 0" class="grid grid-cols-1 gap-3 max-h-96 overflow-y-auto pe-1">
               <div
-                v-for="profile in profilesResource.data"
+                v-for="profile in availableProfiles"
                 :key="profile.name"
                 @click="selectPosProfile(profile)"
+                @dblclick="profile.shift_status === 'open' && enterOrNext()"
                 :class="[
                   'p-4 border rounded-lg cursor-pointer transition-all',
                   selectedProfile?.name === profile.name
@@ -23,12 +24,39 @@
                     : 'border-gray-200 hover:border-blue-300 hover:bg-gray-50'
                 ]"
               >
-                <div class="flex justify-between items-start">
-                  <div class="text-start">
-                    <h3 class="font-medium text-gray-900">{{ profile.name }}</h3>
+                <div class="flex justify-between items-start gap-3">
+                  <div class="text-start min-w-0">
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <h3 class="font-medium text-gray-900">{{ profile.name }}</h3>
+                      <span
+                        v-if="profile.shift_status === 'open'"
+                        class="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full bg-green-100 text-green-800"
+                      >
+                        <span class="w-1.5 h-1.5 rounded-full bg-green-600"></span>
+                        {{ __('Open') }}
+                      </span>
+                      <span
+                        v-else-if="profile.shift_status === 'closed'"
+                        class="inline-flex items-center text-xs font-medium px-2 py-0.5 rounded-full bg-gray-100 text-gray-700"
+                      >
+                        {{ __('Closed') }}
+                      </span>
+                      <span
+                        v-else
+                        class="inline-flex items-center text-xs font-medium px-2 py-0.5 rounded-full bg-blue-100 text-blue-700"
+                      >
+                        {{ __('New') }}
+                      </span>
+                    </div>
                     <p class="text-sm text-gray-500 mt-1">{{ profile.company }}</p>
+                    <p
+                      v-if="profile.shift_status === 'open' && profile.open_shift"
+                      class="text-xs text-green-700 mt-1"
+                    >
+                      {{ __('Cashier') }}: {{ profile.open_shift.user_full_name || profile.open_shift.user }}
+                    </p>
                   </div>
-                  <span class="text-xs text-gray-500 bg-gray-100 px-2 py-1 rounded">
+                  <span class="text-xs text-gray-500 bg-gray-100 px-2 py-1 rounded shrink-0">
                     {{ profile.currency }}
                   </span>
                 </div>
@@ -39,8 +67,8 @@
             </div>
           </div>
 
-          <div v-if="profilesResource.error" class="rounded-md bg-red-50 p-4">
-            <p class="text-sm text-red-800">{{ profilesResource.error }}</p>
+          <div v-if="availableShiftsResource.error || switchShiftResource.error" class="rounded-md bg-red-50 p-4">
+            <p class="text-sm text-red-800">{{ availableShiftsResource.error || switchShiftResource.error }}</p>
           </div>
         </div>
 
@@ -162,10 +190,11 @@
             v-if="step === 1"
             variant="solid"
             theme="blue"
-            @click="nextStep"
+            @click="enterOrNext"
             :disabled="!selectedProfile"
+            :loading="switchShiftResource.loading"
           >
-            {{ __('Next') }}
+            {{ selectedProfile?.shift_status === 'open' ? __('Enter Shift') : __('Next') }}
           </Button>
           <Button
             v-if="step === 2"
@@ -210,8 +239,13 @@ const open = computed({
 	set: (value) => emit("update:modelValue", value),
 })
 
-const { createOpeningShift, getOpeningDialogData, checkOpeningShift } =
-	useShift()
+const {
+	createOpeningShift,
+	checkOpeningShift,
+	getAvailableShifts,
+	switchShift,
+	currentShift,
+} = useShift()
 const { formatDateTime } = useFormatters()
 
 const step = ref(1)
@@ -230,11 +264,9 @@ function getPendingCloseMarker() {
 	}
 }
 
-// Get POS Profiles
-const profilesResource = createResource({
-	url: "pos_next.api.pos_profile.get_pos_profiles",
-	auto: false,
-})
+const availableShiftsResource = getAvailableShifts
+const switchShiftResource = switchShift
+const availableProfiles = computed(() => availableShiftsResource.data?.profiles || [])
 
 // Get dialog data (payment methods)
 const dialogDataResource = createResource({
@@ -284,41 +316,34 @@ async function initDialog() {
 	dialogDataResource.reset()
 
 	try {
-		// Preload payment methods in parallel with profiles & shift check so Step 2 opens instantly
 		const dialogPreload = dialogDataResource.fetch().catch(() => null)
 
 		if (getPendingCloseMarker()) {
-			// A locally queued close must sync before another shift can be opened.
 			await Promise.all([
-				profilesResource.fetch(),
+				availableShiftsResource.fetch(),
 				dialogPreload,
 				syncPendingOperations().catch((error) => {
 					console.debug("Pending shift close still waiting for sync", error)
 				}),
 			])
-
-			if (!getPendingCloseMarker()) {
-				const checkResult = await checkOpeningShift.fetch()
-				if (checkResult) {
-					existingShift.value = checkResult
-					step.value = 3
-				}
-			}
 		} else {
-			// Run profiles, shift check, and payment methods in parallel
-			const [, , checkResult] = await Promise.all([
-				profilesResource.fetch(),
+			await Promise.all([
+				availableShiftsResource.fetch(),
 				dialogPreload,
-				checkOpeningShift.fetch(),
 			])
-			if (checkResult) {
-				existingShift.value = checkResult
-				step.value = 3
+		}
+
+		// Pre-select the currently active profile if one is already open in this session
+		if (currentShift.value?.pos_profile && availableProfiles.value.length > 0) {
+			const active = availableProfiles.value.find(
+				(p) => p.name === currentShift.value.pos_profile,
+			)
+			if (active) {
+				selectedProfile.value = active
 			}
 		}
 	} catch (error) {
 		console.error("Error initializing shift dialog:", error)
-		// Error will be displayed via profilesResource.error in the UI
 	}
 }
 
@@ -327,13 +352,33 @@ function resetDialog() {
 	selectedProfile.value = null
 	openingBalances.value = {}
 	existingShift.value = null
-	profilesResource.reset()
+	availableShiftsResource.reset()
+	switchShiftResource.reset()
 	dialogDataResource.reset()
 	createShiftResource.reset()
 }
 
 function selectPosProfile(profile) {
 	selectedProfile.value = profile
+}
+
+async function enterOrNext() {
+	if (!selectedProfile.value) return
+
+	if (selectedProfile.value.shift_status === "open" && selectedProfile.value.open_shift?.name) {
+		try {
+			await switchShiftResource.submit({
+				opening_shift: selectedProfile.value.open_shift.name,
+			})
+			emit("shift-opened")
+			closeDialog("shift-opened")
+		} catch (error) {
+			console.error("Error entering open shift:", error)
+		}
+		return
+	}
+
+	await nextStep()
 }
 
 async function nextStep() {
@@ -414,12 +459,10 @@ async function handleExistingShiftClosed() {
 
 	await checkOpeningShift.fetch()
 
-	if (!profilesResource.data || profilesResource.data.length === 0) {
-		await profilesResource.fetch()
-	}
+	await availableShiftsResource.fetch()
 
 	if (profileToRestore) {
-		const matchedProfile = profilesResource.data?.find(
+		const matchedProfile = availableProfiles.value.find(
 			(profile) => profile.name === profileToRestore,
 		)
 

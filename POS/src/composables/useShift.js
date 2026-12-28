@@ -15,6 +15,46 @@ export const shiftState = ref({
 })
 
 export function useShift() {
+	function applyShiftData(data) {
+		if (!data) {
+			shiftState.value = {
+				pos_opening_shift: null,
+				pos_profile: null,
+				company: null,
+				isOpen: false,
+				_initialElapsedMs: 0,
+				_receivedAt: 0,
+			}
+			localStorage.removeItem("pos_shift_data")
+			return
+		}
+
+		let initialElapsedMs = 0
+		if (data.server_now && data.pos_opening_shift?.period_start_date) {
+			const serverNow = new Date(data.server_now).getTime()
+			const shiftStart = new Date(data.pos_opening_shift.period_start_date).getTime()
+			initialElapsedMs = Math.max(0, serverNow - shiftStart)
+		}
+
+		shiftState.value = {
+			pos_opening_shift: data.pos_opening_shift,
+			pos_profile: data.pos_profile,
+			company: data.company,
+			isOpen: true,
+			_initialElapsedMs: initialElapsedMs,
+			_receivedAt: Date.now(),
+		}
+
+		localStorage.setItem(
+			"pos_shift_data",
+			JSON.stringify({
+				...data,
+				_initialElapsedMs: initialElapsedMs,
+				_receivedAt: Date.now(),
+			}),
+		)
+	}
+
 	// Check for existing open shift
 	const checkOpeningShift = createResource({
 		url: "pos_next.api.shifts.check_opening_shift",
@@ -33,15 +73,7 @@ export function useShift() {
 			) {
 				// The cashier already closed this shift locally. Never resurrect it in
 				// the UI while the queued close is waiting for a stable connection.
-				shiftState.value = {
-					pos_opening_shift: null,
-					pos_profile: null,
-					company: null,
-					isOpen: false,
-					_initialElapsedMs: 0,
-					_receivedAt: 0,
-				}
-				localStorage.removeItem("pos_shift_data")
+				applyShiftData(null)
 				if (!offlineState.isOffline) {
 					syncPendingOperations().catch((error) =>
 						console.error("Failed to sync pending POS close:", error),
@@ -50,40 +82,7 @@ export function useShift() {
 				return
 			}
 
-			if (data) {
-				// Compute initial elapsed time using server timestamps
-				// (avoids timezone mismatch between server and browser)
-				let initialElapsedMs = 0
-				if (data.server_now && data.pos_opening_shift?.period_start_date) {
-					const serverNow = new Date(data.server_now).getTime()
-					const shiftStart = new Date(data.pos_opening_shift.period_start_date).getTime()
-					initialElapsedMs = Math.max(0, serverNow - shiftStart)
-				}
-				shiftState.value = {
-					pos_opening_shift: data.pos_opening_shift,
-					pos_profile: data.pos_profile,
-					company: data.company,
-					isOpen: true,
-					_initialElapsedMs: initialElapsedMs,
-					_receivedAt: Date.now(),
-				}
-				// Store in localStorage for offline support
-				localStorage.setItem("pos_shift_data", JSON.stringify({
-					...data,
-					_initialElapsedMs: initialElapsedMs,
-					_receivedAt: Date.now(),
-				}))
-			} else {
-				shiftState.value = {
-					pos_opening_shift: null,
-					pos_profile: null,
-					company: null,
-					isOpen: false,
-					_initialElapsedMs: 0,
-					_receivedAt: 0,
-				}
-				localStorage.removeItem("pos_shift_data")
-			}
+			applyShiftData(data || null)
 		},
 		onError(error) {
 			console.error("Error checking opening shift:", error)
@@ -175,6 +174,24 @@ export function useShift() {
 		},
 	})
 
+	// Get available profiles and open shifts across accessible branches
+	const getAvailableShifts = createResource({
+		url: "pos_next.api.shifts.get_available_shifts",
+		auto: false,
+	})
+
+	// Switch active session to another open shift
+	const switchShift = createResource({
+		url: "pos_next.api.shifts.switch_shift",
+		makeParams({ opening_shift }) {
+			return { opening_shift }
+		},
+		auto: false,
+		onSuccess(data) {
+			applyShiftData(data)
+		},
+	})
+
 	// Computed properties
 	const hasOpenShift = computed(() => shiftState.value.isOpen)
 	const currentShift = computed(() => shiftState.value.pos_opening_shift)
@@ -195,5 +212,8 @@ export function useShift() {
 		createOpeningShift,
 		getClosingShiftData,
 		submitClosingShift,
+		getAvailableShifts,
+		switchShift,
+		applyShiftData,
 	}
 }

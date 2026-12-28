@@ -38,7 +38,7 @@ from pos_next.api.constants import (
 
 
 @frappe.whitelist()
-def get_initial_data():
+def get_initial_data(pos_opening_shift=None):
 	"""
 	Fetch all initial data needed for POS application startup.
 
@@ -76,8 +76,19 @@ def get_initial_data():
 		"payment_methods": [],
 	}
 
-	# Get open shift - if no shift, return early with defaults
-	shift = _get_open_shift()
+	# Get open shift - if a specific shift is requested, validate access to it
+	if pos_opening_shift:
+		from pos_next.api.security import require_shift_access
+		shift_row = require_shift_access(pos_opening_shift, require_open=True)
+		shift = {
+			"name": shift_row.name,
+			"pos_profile": shift_row.pos_profile,
+			"period_start_date": shift_row.period_start_date,
+			"status": shift_row.status,
+			"pos_profile_doc": frappe.get_doc("POS Profile", shift_row.pos_profile),
+		}
+	else:
+		shift = _get_open_shift()
 	if not shift:
 		return result
 

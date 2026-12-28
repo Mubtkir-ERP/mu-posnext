@@ -112,15 +112,119 @@ def check_opening_shift(user=None):
 
 	# Get the latest open shift
 	shift_data = open_shifts[0]
-	data = {}
-	data["pos_opening_shift"] = frappe.get_doc("POS Opening Shift", shift_data["name"])
-	data["pos_profile"] = frappe.get_doc("POS Profile", shift_data["pos_profile"])
-	data["company"] = frappe.get_doc("Company", data["pos_profile"].company)
-	# Include server timestamp so frontend can compute shift duration
-	# without timezone mismatch (period_start_date is in server timezone)
-	data["server_now"] = str(get_datetime())
+	return _build_shift_payload(shift_data["name"], shift_data["pos_profile"])
 
-	return data
+
+def _build_shift_payload(shift_name, pos_profile_name=None):
+	"""Build standard shift + profile + company payload for the frontend."""
+	opening_doc = frappe.get_doc("POS Opening Shift", shift_name)
+	profile_doc = frappe.get_doc("POS Profile", pos_profile_name or opening_doc.pos_profile)
+	company_doc = frappe.get_doc("Company", profile_doc.company)
+	return {
+		"pos_opening_shift": opening_doc,
+		"pos_profile": profile_doc,
+		"company": company_doc,
+		# Include server timestamp so frontend can compute shift duration
+		# without timezone mismatch (period_start_date is in server timezone)
+		"server_now": str(get_datetime()),
+	}
+
+
+@frappe.whitelist()
+def get_available_shifts():
+	"""Return all accessible POS Profiles with their current shift status and open shifts."""
+	profiles = frappe.db.sql(
+		"""
+		SELECT DISTINCT p.name, p.company, p.currency, p.warehouse,
+			p.selling_price_list, p.write_off_account, p.write_off_cost_center
+		FROM `tabPOS Profile` p
+		INNER JOIN `tabPOS Profile User` u ON u.parent = p.name
+		WHERE p.disabled = 0 AND u.user = %s
+		ORDER BY p.name
+		""",
+		frappe.session.user,
+		as_dict=1,
+	)
+
+	profile_names = [p["name"] for p in profiles]
+	open_by_profile = {}
+	closed_by_profile = {}
+	open_shifts = []
+
+	if profile_names:
+		raw_open = frappe.db.get_all(
+			"POS Opening Shift",
+			filters={
+				"pos_profile": ["in", profile_names],
+				"pos_closing_shift": ["is", "not set"],
+				"docstatus": 1,
+				"status": "Open",
+			},
+			fields=["name", "pos_profile", "user", "period_start_date", "company", "status"],
+			order_by="period_start_date desc",
+		)
+
+		user_ids = list({s["user"] for s in raw_open if s.get("user")})
+		user_names = {}
+		if user_ids:
+			for u in frappe.db.get_all(
+				"User",
+				filters={"name": ["in", user_ids]},
+				fields=["name", "full_name"],
+			):
+				user_names[u["name"]] = u.get("full_name") or u["name"]
+
+		for s in raw_open:
+			s["user_full_name"] = user_names.get(s["user"], s["user"])
+			s["period_start_date"] = str(s["period_start_date"])
+			open_shifts.append(s)
+			if s["pos_profile"] not in open_by_profile:
+				open_by_profile[s["pos_profile"]] = s
+
+		# Check closed shifts for profiles that do not currently have an open shift
+		profiles_without_open = [name for name in profile_names if name not in open_by_profile]
+		if profiles_without_open:
+			raw_closed = frappe.db.get_all(
+				"POS Opening Shift",
+				filters={
+					"pos_profile": ["in", profiles_without_open],
+					"docstatus": 1,
+					"status": "Closed",
+				},
+				fields=["name", "pos_profile", "user", "period_start_date", "pos_closing_shift"],
+				order_by="period_start_date desc",
+			)
+			for c in raw_closed:
+				if c["pos_profile"] not in closed_by_profile:
+					c["period_start_date"] = str(c["period_start_date"])
+					closed_by_profile[c["pos_profile"]] = c
+
+	for p in profiles:
+		if p["name"] in open_by_profile:
+			p["shift_status"] = "open"
+			p["open_shift"] = open_by_profile[p["name"]]
+			p["last_closed_shift"] = None
+		elif p["name"] in closed_by_profile:
+			p["shift_status"] = "closed"
+			p["open_shift"] = None
+			p["last_closed_shift"] = closed_by_profile[p["name"]]
+		else:
+			p["shift_status"] = "new"
+			p["open_shift"] = None
+			p["last_closed_shift"] = None
+
+	return {
+		"profiles": profiles,
+		"open_shifts": open_shifts,
+		"server_now": str(get_datetime()),
+	}
+
+
+@frappe.whitelist()
+def switch_shift(opening_shift):
+	"""Switch the active POS session to an open shift on an accessible POS Profile."""
+	shift = require_shift_access(opening_shift, require_open=True)
+	return _build_shift_payload(shift.name, shift.pos_profile)
 
 
 @frappe.whitelist()
@@ -132,10 +236,23 @@ def create_opening_shift(pos_profile, company, balance_details):
 	profile = require_pos_profile_access(pos_profile, company=company)
 	company = profile.company
 
-	# Check if user already has an open shift
-	existing_shift = check_opening_shift(frappe.session.user)
-	if existing_shift:
-		frappe.throw(_("You already have an open shift: {0}").format(existing_shift["pos_opening_shift"].name))
+	# Prevent opening a duplicate open shift on the same POS Profile
+	existing_profile_shift = frappe.db.get_value(
+		"POS Opening Shift",
+		{
+			"pos_profile": pos_profile,
+			"pos_closing_shift": ["is", "not set"],
+			"docstatus": 1,
+			"status": "Open",
+		},
+		"name",
+	)
+	if existing_profile_shift:
+		frappe.throw(
+			_("POS Profile {0} already has an open shift: {1}").format(
+				pos_profile, existing_profile_shift
+			)
+		)
 
 	new_pos_opening = frappe.get_doc(
 		{

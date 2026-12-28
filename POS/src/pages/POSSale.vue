@@ -39,8 +39,81 @@
 				@refresh-click="handleRefresh"
 				@clear-cache="handleClearCache"
 				@logout="uiStore.showLogoutDialog = true"
+				@menu-opened="handleUserMenuOpened"
+				@menu-closed="showShiftSwitcher = false"
 			>
 				<template #menu-items>
+					<!-- Switch Shift (when user has access to multiple profiles/open shifts) -->
+					<div v-if="shiftStore.hasOpenShift" class="border-b border-gray-100 pb-1 mb-1">
+						<button
+							@click.stop="showShiftSwitcher = !showShiftSwitcher"
+							class="w-full text-start px-4 py-2.5 text-sm text-gray-700 hover:bg-blue-50 flex items-center justify-between gap-2 transition-colors"
+						>
+							<div class="flex items-center gap-3">
+								<svg
+									class="w-5 h-5 text-indigo-600"
+									fill="none"
+									stroke="currentColor"
+									viewBox="0 0 24 24"
+								>
+									<path
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										stroke-width="2"
+										d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"
+									/>
+								</svg>
+								<span>{{ __("Switch Shift") }}</span>
+							</div>
+							<svg
+								class="w-4 h-4 text-gray-400 transition-transform"
+								:class="{ 'rotate-180': showShiftSwitcher }"
+								fill="none"
+								stroke="currentColor"
+								viewBox="0 0 24 24"
+							>
+								<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/>
+							</svg>
+						</button>
+
+						<div v-if="showShiftSwitcher" class="bg-gray-50 border-t border-gray-100 max-h-56 overflow-y-auto">
+							<div
+								v-if="shiftStore.getAvailableShifts?.loading"
+								class="px-4 py-2.5 text-xs text-gray-500 text-center"
+							>
+								{{ __("Loading...") }}
+							</div>
+							<template v-else-if="shiftStore.availableOpenShifts.length > 0">
+								<button
+									v-for="shift in shiftStore.availableOpenShifts"
+									:key="shift.name"
+									@click="handleSwitchShift(shift.name)"
+									class="w-full text-start px-4 py-2 text-xs flex items-center justify-between gap-2 transition-colors"
+									:class="shift.name === shiftStore.currentShift?.name
+										? 'bg-blue-50 text-blue-700 font-semibold'
+										: 'text-gray-700 hover:bg-gray-100'"
+								>
+									<div class="min-w-0">
+										<p class="truncate">{{ shift.pos_profile }}</p>
+										<p class="text-[11px] text-gray-500 truncate">
+											{{ shift.user_full_name || shift.user }}
+										</p>
+									</div>
+									<span
+										v-if="shift.name === shiftStore.currentShift?.name"
+										class="w-2 h-2 rounded-full bg-green-500 shrink-0"
+									></span>
+								</button>
+							</template>
+							<div
+								v-else
+								class="px-4 py-2.5 text-xs text-gray-500 text-center"
+							>
+								{{ __("No open shifts") }}
+							</div>
+						</div>
+					</div>
+
 					<button
 						v-if="shiftStore.hasOpenShift"
 						@click="uiStore.showOpenShiftDialog = true"
@@ -1800,6 +1873,44 @@ const profileWarehouses = computed(() => {
 });
 
 const canAccessShiftActions = computed(() => shiftStore.hasOpenShift);
+const showShiftSwitcher = ref(false);
+
+async function handleUserMenuOpened() {
+	if (shiftStore.hasOpenShift) {
+		await shiftStore.fetchAvailableShifts();
+	}
+}
+
+async function handleSwitchShift(openingShiftName) {
+	if (!openingShiftName || openingShiftName === shiftStore.currentShift?.name) {
+		return;
+	}
+
+	if (cartStore.invoiceItems.length > 0) {
+		const confirmed = window.confirm(
+			__("You have items in the current cart. Switching shifts will clear the cart. Continue?")
+		);
+		if (!confirmed) return;
+		cartStore.clearCart();
+	}
+
+	uiStore.isLoading = true;
+	try {
+		await shiftStore.switchToShift(openingShiftName);
+		await bootstrapStore.loadInitialData(openingShiftName, true);
+		itemStore.invalidateCache();
+		await Promise.allSettled([
+			itemStore.loadAllItems(shiftStore.profileName, true),
+			handleShiftOpened(),
+		]);
+		showSuccess(__("Switched to {0}", [shiftStore.profileName]));
+	} catch (error) {
+		log.error("Failed to switch shift:", error);
+		uiStore.showError(__("Error"), error?.message || __("Failed to switch shift"));
+	} finally {
+		uiStore.isLoading = false;
+	}
+}
 
 /** Desk link only for users with the Nexus POS Manager role (from bootstrap API). */
 const canSwitchToDesk = computed(() => Boolean(bootstrapStore.data?.can_switch_to_desk));
