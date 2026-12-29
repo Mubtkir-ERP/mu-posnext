@@ -333,6 +333,16 @@ async function initDialog() {
 			])
 		}
 
+		// When multi-shift is disabled, keep the classic single-shift resume/close prompt
+		if (!availableShiftsResource.data?.multi_shift_enabled && !getPendingCloseMarker()) {
+			const checkResult = await checkOpeningShift.fetch()
+			if (checkResult) {
+				existingShift.value = checkResult
+				step.value = 3
+				return
+			}
+		}
+
 		// Pre-select the currently active profile if one is already open in this session
 		if (currentShift.value?.pos_profile && availableProfiles.value.length > 0) {
 			const active = availableProfiles.value.find(

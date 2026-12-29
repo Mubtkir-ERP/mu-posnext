@@ -213,9 +213,23 @@ def get_available_shifts():
 			p["open_shift"] = None
 			p["last_closed_shift"] = None
 
+	multi_shift_enabled = False
+	if profile_names and frappe.db.has_column("POS Settings", "mu_enable_multi_shift"):
+		multi_shift_enabled = bool(
+			frappe.db.exists(
+				"POS Settings",
+				{
+					"pos_profile": ["in", profile_names],
+					"enabled": 1,
+					"mu_enable_multi_shift": 1,
+				},
+			)
+		)
+
 	return {
 		"profiles": profiles,
 		"open_shifts": open_shifts,
+		"multi_shift_enabled": multi_shift_enabled,
 		"server_now": str(get_datetime()),
 	}
 

@@ -43,8 +43,13 @@
 				@menu-closed="showShiftSwitcher = false"
 			>
 				<template #menu-items>
-					<!-- Switch Shift (when user has access to multiple profiles/open shifts) -->
-					<div v-if="shiftStore.hasOpenShift" class="border-b border-gray-100 pb-1 mb-1">
+					<!-- Switch Shift (side flyout submenu when Multi-Shift is enabled) -->
+					<div
+						v-if="shiftStore.hasOpenShift && posSettingsStore.enableMultiShift"
+						class="relative border-b border-gray-100 pb-1 mb-1"
+						@mouseenter="showShiftSwitcher = true"
+						@mouseleave="showShiftSwitcher = false"
+					>
 						<button
 							@click.stop="showShiftSwitcher = !showShiftSwitcher"
 							class="w-full text-start px-4 py-2.5 text-sm text-gray-700 hover:bg-blue-50 flex items-center justify-between gap-2 transition-colors"
@@ -66,17 +71,19 @@
 								<span>{{ __("Switch Shift") }}</span>
 							</div>
 							<svg
-								class="w-4 h-4 text-gray-400 transition-transform"
-								:class="{ 'rotate-180': showShiftSwitcher }"
+								class="w-4 h-4 text-gray-400 rtl:rotate-180"
 								fill="none"
 								stroke="currentColor"
 								viewBox="0 0 24 24"
 							>
-								<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/>
+								<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/>
 							</svg>
 						</button>
 
-						<div v-if="showShiftSwitcher" class="bg-gray-50 border-t border-gray-100 max-h-56 overflow-y-auto">
+						<div
+							v-if="showShiftSwitcher"
+							class="sm:absolute sm:top-0 sm:end-full sm:me-1 sm:w-64 bg-white sm:rounded-xl sm:shadow-xl sm:border sm:border-gray-200 border-t border-gray-100 py-1.5 max-h-72 overflow-y-auto z-[260]"
+						>
 							<div
 								v-if="shiftStore.getAvailableShifts?.loading"
 								class="px-4 py-2.5 text-xs text-gray-500 text-center"
@@ -88,7 +95,7 @@
 									v-for="shift in shiftStore.availableOpenShifts"
 									:key="shift.name"
 									@click="handleSwitchShift(shift.name)"
-									class="w-full text-start px-4 py-2 text-xs flex items-center justify-between gap-2 transition-colors"
+									class="w-full text-start px-3.5 py-2 text-xs flex items-center justify-between gap-2 transition-colors"
 									:class="shift.name === shiftStore.currentShift?.name
 										? 'bg-blue-50 text-blue-700 font-semibold'
 										: 'text-gray-700 hover:bg-gray-100'"
@@ -1876,7 +1883,7 @@ const canAccessShiftActions = computed(() => shiftStore.hasOpenShift);
 const showShiftSwitcher = ref(false);
 
 async function handleUserMenuOpened() {
-	if (shiftStore.hasOpenShift) {
+	if (shiftStore.hasOpenShift && posSettingsStore.enableMultiShift) {
 		await shiftStore.fetchAvailableShifts();
 	}
 }

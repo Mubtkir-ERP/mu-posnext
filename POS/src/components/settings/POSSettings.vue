@@ -296,6 +296,11 @@
 												:label="__('Hide Customer Debt')"
 												:description="__('Hide Customer Debt / Outstanding Balance in the checkout dialog')"
 											/>
+											<CheckboxField
+												v-model="settings.mu_enable_multi_shift"
+												:label="__('Enable Multi-Shift Switching')"
+												:description="__('Allow switching between and closing open shifts across multiple POS Profiles')"
+											/>
 										</div>
 									</div>
 
@@ -658,6 +663,7 @@ const settings = ref({
 	enable_auto_stock_sync: 0,
 	stock_sync_interval: 60,
 	mu_enable_order_status: 1,
+	mu_enable_multi_shift: 0,
 	allow_customer_qr_scan: 1,
 	mu_enable_gas_mode: 0,
 	mu_enable_whatsapp_digital_receipt: 0,
@@ -855,6 +861,7 @@ async function saveSettings() {
 			enable_auto_stock_sync: stockSyncEnabled.value ? 1 : 0,
 			stock_sync_interval: Number(stockSyncIntervalSeconds.value) || 60,
 			mu_enable_order_status: settings.value.mu_enable_order_status ? 1 : 0,
+			mu_enable_multi_shift: settings.value.mu_enable_multi_shift ? 1 : 0,
 			allow_customer_qr_scan: settings.value.allow_customer_qr_scan ? 1 : 0,
 			mu_enable_gas_mode: settings.value.mu_enable_gas_mode ? 1 : 0,
 			mu_enable_whatsapp_digital_receipt: settings.value.mu_enable_whatsapp_digital_receipt ? 1 : 0,

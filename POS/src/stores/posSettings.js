@@ -48,6 +48,7 @@ export const usePOSSettingsStore = defineStore("posSettings", () => {
 		allow_free_batch_return: 0,
 		allow_print_draft_invoices: 0,
 		mu_enable_order_status: 1,
+		mu_enable_multi_shift: 0,
 		allow_customer_qr_scan: 1,
 		mu_hide_delivery_prices: 0,
 		mu_enable_gas_mode: 0,
@@ -263,6 +264,9 @@ export const usePOSSettingsStore = defineStore("posSettings", () => {
 	)
 	const allowPrintDraftInvoices = computed(() =>
 		Boolean(settings.value.allow_print_draft_invoices),
+	)
+	const enableMultiShift = computed(() =>
+		Boolean(settings.value.mu_enable_multi_shift),
 	)
 	// Order-status feature toggle (shown on invoice cards). Defaults ON when the
 	// field is absent so existing setups keep their current behaviour.
@@ -646,6 +650,7 @@ export const usePOSSettingsStore = defineStore("posSettings", () => {
 		restaurantAllowKitchenPrinters,
 		allowFreeBatchReturn,
 		allowPrintDraftInvoices,
+		enableMultiShift,
 
 		// Computed - Pricing & Display
 		decimalPrecision,

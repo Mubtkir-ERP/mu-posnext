@@ -2781,3 +2781,5 @@ POS Profile {0} already has an open shift: {1},ملف نقطة البيع {0} ل
 You have items in the current cart. Switching shifts will clear the cart. Continue?,توجد أصناف في السلة الحالية. التبديل إلى وردية أخرى سيفرغ السلة. هل تريد المتابعة؟,
 Switched to {0},تم التبديل إلى {0},
 Failed to switch shift,فشل تبديل الوردية,
+Enable Multi-Shift Switching,تفعيل تعدد الورديات والتبديل بينها,
+Allow switching between and closing open shifts across multiple POS Profiles,السماح بالتبديل بين الورديات المفتوحة وإغلاقها عبر عدة ملفات نقاط بيع,
